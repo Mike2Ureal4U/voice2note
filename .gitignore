@@ -1,0 +1,13 @@
+.env
+__pycache__/
+*.py[cod]
+
+inbox_audio/
+logs/
+models/
+output/
+work/
+
+tools/ffmpeg/bin/*
+!tools/ffmpeg/bin/.gitkeep
+tools/ffmpeg/*.zip
