@@ -14,7 +14,7 @@ from config import (
     ensure_directories,
 )
 from helpers import logger, sha256_file
-from main import SUPPORTED_AUDIO_SUFFIXES, main as run_voice2note
+from main import SUPPORTED_AUDIO_SUFFIXES, process_audio_files
 
 
 POLL_SECONDS = 10
@@ -233,9 +233,9 @@ def process_intake_file(source_path: Path) -> bool:
 
     logger.info("Processing intake file: %s", source_path)
     try:
-        import_audio_file(source_path)
+        inbox_path = import_audio_file(source_path)
         archive_source_file(source_path, success=True)
-        run_voice2note()
+        process_audio_files([inbox_path])
     except FileNotFoundError:
         logger.warning("Intake file disappeared during processing: %s", source_path)
     except Exception:

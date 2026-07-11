@@ -28,6 +28,58 @@ def archive_inbox_file(audio_file: Path, completed: bool) -> Path:
         index += 1
 
 
+def write_processing_result(audio_file: Path, result, archived_source_path: Path) -> None:
+    result.asset.source_path = archived_source_path
+    state_path = STATE_DIR / f"{audio_file.stem}_result.json"
+    write_json(
+        state_path,
+        {
+            "timestamp": result.timestamp,
+            "completed": result.completed,
+            "asset": {
+                "source_path": str(result.asset.source_path),
+                "backup_path": str(result.asset.backup_path) if result.asset.backup_path else None,
+                "duration_seconds": result.asset.duration_seconds,
+                "split_paths": [str(path) for path in result.asset.split_paths],
+                "checksum": result.asset.checksum,
+            },
+            "transcript": {
+                "source_filename": result.transcript.source_filename,
+                "source_id": result.transcript.source_id,
+                "raw_transcript_path": str(result.transcript.raw_transcript_path)
+                if result.transcript.raw_transcript_path
+                else None,
+                "structured_note_path": str(result.transcript.structured_note_path)
+                if result.transcript.structured_note_path
+                else None,
+            },
+            "decision": asdict(result.decision),
+            "storage_result": result.storage_result,
+            "notion_result": result.notion_result,
+        },
+    )
+
+
+def process_audio_files(audio_files: list[Path]) -> None:
+    if not audio_files:
+        logger.info("No audio files found in %s", INBOX_DIR)
+        return
+
+    for audio_file in audio_files:
+        if not audio_file.exists():
+            logger.warning("Inbox audio file is no longer available: %s", audio_file)
+            continue
+        result = process_audio_file(audio_file)
+        archived_source_path = archive_inbox_file(audio_file, completed=result.completed)
+        write_processing_result(audio_file, result, archived_source_path)
+        logger.info(
+            "Finished %s | completed=%s | archived_to=%s",
+            audio_file.name,
+            result.completed,
+            archived_source_path,
+        )
+
+
 def main() -> None:
     ensure_directories()
     audio_files = sorted(
@@ -35,48 +87,7 @@ def main() -> None:
         for path in INBOX_DIR.iterdir()
         if path.is_file() and path.suffix.lower() in SUPPORTED_AUDIO_SUFFIXES
     )
-
-    if not audio_files:
-        logger.info("No audio files found in %s", INBOX_DIR)
-        return
-
-    for audio_file in audio_files:
-        result = process_audio_file(audio_file)
-        archived_source_path = archive_inbox_file(audio_file, completed=result.completed)
-        result.asset.source_path = archived_source_path
-        state_path = STATE_DIR / f"{audio_file.stem}_result.json"
-        write_json(
-            state_path,
-            {
-                "timestamp": result.timestamp,
-                "completed": result.completed,
-                "asset": {
-                    "source_path": str(result.asset.source_path),
-                    "backup_path": str(result.asset.backup_path) if result.asset.backup_path else None,
-                    "duration_seconds": result.asset.duration_seconds,
-                    "split_paths": [str(path) for path in result.asset.split_paths],
-                    "checksum": result.asset.checksum,
-                },
-                "transcript": {
-                    "source_filename": result.transcript.source_filename,
-                    "source_id": result.transcript.source_id,
-                    "raw_transcript_path": str(result.transcript.raw_transcript_path)
-                    if result.transcript.raw_transcript_path
-                    else None,
-                    "structured_note_path": str(result.transcript.structured_note_path)
-                    if result.transcript.structured_note_path
-                    else None,
-                },
-                "decision": asdict(result.decision),
-                "notion_result": result.notion_result,
-            },
-        )
-        logger.info(
-            "Finished %s | completed=%s | archived_to=%s",
-            audio_file.name,
-            result.completed,
-            archived_source_path,
-        )
+    process_audio_files(audio_files)
 
 
 if __name__ == "__main__":

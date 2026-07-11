@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from config import STRUCTURED_NOTES_DIR
-from models import NoteType, StreamType
+from models import NoteEnrichment, NoteType, StreamType
 
 
 def cleanup_transcript(raw_text: str) -> str:
@@ -56,17 +56,35 @@ def structure_note(
     *,
     source_filename: str,
     source_id: str,
+    enrichment: Optional[NoteEnrichment] = None,
 ) -> str:
     title = f"# {note_type.value.title()} Note - {source_id}"
     body = cleaned_text.strip()
-    return (
+    sections = [
         f"{title}\n\n"
         "## Source Metadata\n\n"
         f"Original File: {source_filename}\n"
         f"Entry ID: {source_id}\n\n"
         "## Source Transcript\n\n"
-        f"{body}\n"
-    )
+        f"{body}\n",
+    ]
+
+    if enrichment and enrichment.summary:
+        sections.append(f"\n## Summary\n\n{enrichment.summary}\n")
+
+    if enrichment and enrichment.lessons_learned:
+        lessons = "\n".join(f"- {lesson}" for lesson in enrichment.lessons_learned)
+        sections.append(f"\n## Lessons Learned\n\n{lessons}\n")
+
+    if enrichment and enrichment.actions:
+        action_lines = []
+        for action in enrichment.actions:
+            project = f" ({action.project})" if action.project else ""
+            action_lines.append(f"[ ]{project} {action.title}")
+        actions_text = "\n".join(action_lines)
+        sections.append(f"\n## Actions\n\n{actions_text}\n")
+
+    return "".join(sections)
 
 
 def save_structured_note(audio_path: Path, structured_text: str) -> Path:

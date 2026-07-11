@@ -1,0 +1,500 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator, Optional
+
+from config import DATABASE_PATH
+from models import ProcessingDecision, TranscriptBundle
+
+
+SCHEMA = """
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id TEXT NOT NULL UNIQUE,
+    source_filename TEXT NOT NULL,
+    audio_path TEXT,
+    note_type TEXT NOT NULL,
+    stream_type TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'review',
+    raw_transcript TEXT NOT NULL,
+    cleaned_transcript TEXT NOT NULL,
+    structured_text TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    issues_json TEXT NOT NULL DEFAULT '[]',
+    notion_page_id TEXT,
+    notion_page_url TEXT,
+    notion_sync_status TEXT NOT NULL DEFAULT 'not_synced',
+    notion_synced_at TEXT,
+    notion_sync_error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lessons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    active INTEGER NOT NULL DEFAULT 1,
+    notion_page_id TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    confidence REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'inbox',
+    notion_page_id TEXT,
+    notion_page_url TEXT,
+    notion_sync_status TEXT NOT NULL DEFAULT 'not_synced',
+    notion_synced_at TEXT,
+    notion_sync_error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_note_id ON tasks(note_id);
+CREATE INDEX IF NOT EXISTS idx_lessons_note_id ON lessons(note_id);
+"""
+
+DEFAULT_PROJECTS = {
+    "Interview Enhancement": "f7c9cd8dc8d346e18ce45855510bd14c",
+    "Computer Data Organization": "368f52b3174d80318152dfb1cdd3e5bb",
+    "AV Twitch": "0cd88fe014304fe9979b8f15b274ec8a",
+    "AV Instagram": "55193f0f479e4c60a02244506651b3a9",
+    "Job Search": "579a242aaf3e4462894b608539d2f3dd",
+    "Bank Application": "87bec880a4e2462c90a6e983ce00a6f5",
+    "AV Art Gallery": "e34810b333004478bc89b3a4e1e2fb1d",
+    "Taxes": "efdeb4b2409d47118d4aa88a9ab2a66b",
+    "Learn Python": "562b42d3d1a14e479fcd702aa457904c",
+}
+
+MIGRATION_COLUMNS = {
+    "notes": {
+        "notion_page_id": "TEXT",
+        "notion_page_url": "TEXT",
+        "notion_sync_status": "TEXT NOT NULL DEFAULT 'not_synced'",
+        "notion_synced_at": "TEXT",
+        "notion_sync_error": "TEXT",
+    },
+    "projects": {
+        "notion_page_id": "TEXT",
+    },
+    "tasks": {
+        "notion_page_id": "TEXT",
+        "notion_page_url": "TEXT",
+        "notion_sync_status": "TEXT NOT NULL DEFAULT 'not_synced'",
+        "notion_synced_at": "TEXT",
+        "notion_sync_error": "TEXT",
+    },
+}
+
+
+def _timestamp() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Voice2NoteStorage:
+    def __init__(self, database_path: Path = DATABASE_PATH):
+        self.database_path = Path(database_path)
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.database_path)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+    def initialize(self) -> None:
+        with self.connect() as connection:
+            connection.executescript(SCHEMA)
+            self._migrate_columns(connection)
+            now = _timestamp()
+            connection.executemany(
+                """
+                INSERT INTO projects (name, notion_page_id, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    notion_page_id = COALESCE(projects.notion_page_id, excluded.notion_page_id)
+                """,
+                ((name, notion_page_id, now) for name, notion_page_id in DEFAULT_PROJECTS.items()),
+            )
+
+    @staticmethod
+    def _migrate_columns(connection: sqlite3.Connection) -> None:
+        for table_name, columns in MIGRATION_COLUMNS.items():
+            existing = {
+                row["name"]
+                for row in connection.execute(f"PRAGMA table_info({table_name})").fetchall()
+            }
+            for column_name, definition in columns.items():
+                if column_name not in existing:
+                    connection.execute(
+                        f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}"
+                    )
+
+    def save_note(
+        self,
+        transcript: TranscriptBundle,
+        decision: ProcessingDecision,
+        *,
+        audio_path: Optional[Path] = None,
+    ) -> dict[str, Any]:
+        self.initialize()
+        now = _timestamp()
+        with self.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO notes (
+                    source_id, source_filename, audio_path, note_type, stream_type,
+                    status, raw_transcript, cleaned_transcript, structured_text,
+                    summary, issues_json, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, 'review', ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source_id) DO UPDATE SET
+                    source_filename = excluded.source_filename,
+                    audio_path = excluded.audio_path,
+                    note_type = excluded.note_type,
+                    stream_type = excluded.stream_type,
+                    raw_transcript = excluded.raw_transcript,
+                    cleaned_transcript = excluded.cleaned_transcript,
+                    structured_text = excluded.structured_text,
+                    summary = excluded.summary,
+                    issues_json = excluded.issues_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    transcript.source_id,
+                    transcript.source_filename,
+                    str(audio_path) if audio_path else None,
+                    decision.note_type.value,
+                    decision.stream_type.value,
+                    transcript.raw_text,
+                    transcript.cleaned_text,
+                    transcript.structured_text,
+                    transcript.enrichment.summary,
+                    json.dumps(decision.issues),
+                    now,
+                    now,
+                ),
+            )
+            note_row = connection.execute(
+                "SELECT id FROM notes WHERE source_id = ?",
+                (transcript.source_id,),
+            ).fetchone()
+            if note_row is None:
+                raise RuntimeError("Unable to retrieve saved note.")
+            note_id = int(note_row["id"])
+
+            connection.execute("DELETE FROM lessons WHERE note_id = ?", (note_id,))
+            connection.execute("DELETE FROM tasks WHERE note_id = ?", (note_id,))
+
+            for position, lesson in enumerate(transcript.enrichment.lessons_learned):
+                connection.execute(
+                    "INSERT INTO lessons (note_id, text, position) VALUES (?, ?, ?)",
+                    (note_id, lesson, position),
+                )
+
+            task_ids: list[int] = []
+            for action in transcript.enrichment.actions:
+                project_id = self._get_or_create_project(connection, action.project, now)
+                cursor = connection.execute(
+                    """
+                    INSERT INTO tasks (
+                        note_id, project_id, title, confidence, status, created_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, 'inbox', ?, ?)
+                    """,
+                    (
+                        note_id,
+                        project_id,
+                        action.title,
+                        action.confidence,
+                        now,
+                        now,
+                    ),
+                )
+                task_ids.append(int(cursor.lastrowid))
+
+        return {
+            "success": True,
+            "database_path": str(self.database_path),
+            "note_id": note_id,
+            "task_ids": task_ids,
+            "lesson_count": len(transcript.enrichment.lessons_learned),
+        }
+
+    @staticmethod
+    def _get_or_create_project(
+        connection: sqlite3.Connection,
+        project_name: Optional[str],
+        now: str,
+    ) -> Optional[int]:
+        if not project_name:
+            return None
+        connection.execute(
+            "INSERT OR IGNORE INTO projects (name, created_at) VALUES (?, ?)",
+            (project_name.strip(), now),
+        )
+        row = connection.execute(
+            "SELECT id FROM projects WHERE name = ? COLLATE NOCASE",
+            (project_name.strip(),),
+        ).fetchone()
+        return int(row["id"]) if row else None
+
+    def list_notes(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        self.initialize()
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT
+                    n.*,
+                    COUNT(DISTINCT t.id) AS task_count,
+                    COUNT(DISTINCT l.id) AS lesson_count
+                FROM notes n
+                LEFT JOIN tasks t ON t.note_id = n.id
+                LEFT JOIN lessons l ON l.note_id = n.id
+                GROUP BY n.id
+                ORDER BY n.updated_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_note(self, note_id: int) -> Optional[dict[str, Any]]:
+        self.initialize()
+        with self.connect() as connection:
+            note = connection.execute(
+                "SELECT * FROM notes WHERE id = ?",
+                (note_id,),
+            ).fetchone()
+            if note is None:
+                return None
+            lessons = connection.execute(
+                "SELECT id, text, position FROM lessons WHERE note_id = ? ORDER BY position, id",
+                (note_id,),
+            ).fetchall()
+            tasks = connection.execute(
+                """
+                SELECT
+                    t.*,
+                    p.name AS project_name,
+                    p.notion_page_id AS project_notion_page_id
+                FROM tasks t
+                LEFT JOIN projects p ON p.id = t.project_id
+                WHERE t.note_id = ?
+                ORDER BY t.id
+                """,
+                (note_id,),
+            ).fetchall()
+
+        result = dict(note)
+        result["issues"] = json.loads(result.pop("issues_json"))
+        result["lessons"] = [dict(row) for row in lessons]
+        result["tasks"] = [dict(row) for row in tasks]
+        return result
+
+    def list_tasks(self, *, status: Optional[str] = None) -> list[dict[str, Any]]:
+        self.initialize()
+        query = """
+            SELECT
+                t.*,
+                p.name AS project_name,
+                n.source_id,
+                n.source_filename
+            FROM tasks t
+            JOIN notes n ON n.id = t.note_id
+            LEFT JOIN projects p ON p.id = t.project_id
+        """
+        parameters: tuple[Any, ...] = ()
+        if status:
+            query += " WHERE t.status = ?"
+            parameters = (status,)
+        query += " ORDER BY t.created_at DESC, t.id DESC"
+        with self.connect() as connection:
+            rows = connection.execute(query, parameters).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        self.initialize()
+        with self.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT p.*, COUNT(t.id) AS task_count
+                FROM projects p
+                LEFT JOIN tasks t ON t.project_id = p.id
+                GROUP BY p.id
+                ORDER BY p.active DESC, p.name COLLATE NOCASE
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_project(self, name: str) -> dict[str, Any]:
+        name = name.strip()
+        if not name:
+            raise ValueError("Project name cannot be empty.")
+        self.initialize()
+        now = _timestamp()
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO projects (name, created_at) VALUES (?, ?)",
+                (name, now),
+            )
+            row = connection.execute(
+                "SELECT * FROM projects WHERE name = ? COLLATE NOCASE",
+                (name,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError("Unable to create project.")
+        return dict(row)
+
+    def get_stats(self) -> dict[str, int]:
+        self.initialize()
+        with self.connect() as connection:
+            note_count = connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+            review_count = connection.execute(
+                "SELECT COUNT(*) FROM notes WHERE status = 'review'"
+            ).fetchone()[0]
+            task_count = connection.execute(
+                "SELECT COUNT(*) FROM tasks WHERE status NOT IN ('done', 'dismissed')"
+            ).fetchone()[0]
+            project_count = connection.execute(
+                "SELECT COUNT(*) FROM projects WHERE active = 1"
+            ).fetchone()[0]
+        return {
+            "notes": int(note_count),
+            "review": int(review_count),
+            "open_tasks": int(task_count),
+            "projects": int(project_count),
+        }
+
+    def update_note_status(self, note_id: int, status: str) -> bool:
+        if status not in {"review", "approved", "archived"}:
+            raise ValueError("Invalid note status.")
+        with self.connect() as connection:
+            cursor = connection.execute(
+                "UPDATE notes SET status = ?, updated_at = ? WHERE id = ?",
+                (status, _timestamp(), note_id),
+            )
+        return cursor.rowcount > 0
+
+    def update_note_notion_sync(
+        self,
+        note_id: int,
+        *,
+        status: str,
+        page_id: Optional[str] = None,
+        page_url: Optional[str] = None,
+        error: Optional[str] = None,
+    ) -> bool:
+        if status not in {"not_synced", "syncing", "synced", "failed"}:
+            raise ValueError("Invalid Notion sync status.")
+        synced_at = _timestamp() if status == "synced" else None
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE notes
+                SET notion_sync_status = ?,
+                    notion_page_id = COALESCE(?, notion_page_id),
+                    notion_page_url = COALESCE(?, notion_page_url),
+                    notion_synced_at = ?,
+                    notion_sync_error = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (status, page_id, page_url, synced_at, error, _timestamp(), note_id),
+            )
+        return cursor.rowcount > 0
+
+    def update_task_notion_sync(
+        self,
+        task_id: int,
+        *,
+        status: str,
+        page_id: Optional[str] = None,
+        page_url: Optional[str] = None,
+        error: Optional[str] = None,
+    ) -> bool:
+        if status not in {"not_synced", "syncing", "synced", "failed", "skipped"}:
+            raise ValueError("Invalid Notion sync status.")
+        synced_at = _timestamp() if status == "synced" else None
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE tasks
+                SET notion_sync_status = ?,
+                    notion_page_id = COALESCE(?, notion_page_id),
+                    notion_page_url = COALESCE(?, notion_page_url),
+                    notion_synced_at = ?,
+                    notion_sync_error = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (status, page_id, page_url, synced_at, error, _timestamp(), task_id),
+            )
+        return cursor.rowcount > 0
+
+    def update_task(
+        self,
+        task_id: int,
+        *,
+        title: Optional[str] = None,
+        status: Optional[str] = None,
+        project_id: Optional[int] = None,
+        clear_project: bool = False,
+    ) -> bool:
+        if status is not None and status not in {"inbox", "next", "done", "dismissed"}:
+            raise ValueError("Invalid task status.")
+
+        updates: list[str] = []
+        parameters: list[Any] = []
+        if title is not None:
+            if not title.strip():
+                raise ValueError("Task title cannot be empty.")
+            updates.append("title = ?")
+            parameters.append(title.strip())
+        if status is not None:
+            updates.append("status = ?")
+            parameters.append(status)
+        if clear_project:
+            updates.append("project_id = NULL")
+        elif project_id is not None:
+            updates.append("project_id = ?")
+            parameters.append(project_id)
+        if not updates:
+            return False
+
+        updates.append("updated_at = ?")
+        parameters.append(_timestamp())
+        parameters.append(task_id)
+        with self.connect() as connection:
+            cursor = connection.execute(
+                f"UPDATE tasks SET {', '.join(updates)} WHERE id = ?",
+                parameters,
+            )
+        return cursor.rowcount > 0
