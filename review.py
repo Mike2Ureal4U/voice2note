@@ -31,6 +31,7 @@ def queue_for_human_review(result: ProcessingResult) -> None:
                 else None,
             },
             "decision": asdict(result.decision),
+            "storage_result": result.storage_result,
             "notion_result": result.notion_result,
             "completed": result.completed,
         },
@@ -42,6 +43,7 @@ def make_result(
     transcript: TranscriptBundle,
     decision: ProcessingDecision,
     *,
+    storage_result: Optional[dict[str, object]] = None,
     notion_result: Optional[dict[str, object]] = None,
     completed: bool = False,
     queue_review: bool = True,
@@ -51,6 +53,7 @@ def make_result(
         asset=asset,
         transcript=transcript,
         decision=decision,
+        storage_result=storage_result or {},
         notion_result=notion_result or {},
         completed=completed,
     )

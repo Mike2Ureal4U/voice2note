@@ -2,17 +2,28 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 from typing import Any, Optional
 from urllib import error, request
 
 from config import load_env_file
+
+try:
+    import certifi
+except ImportError:
+    certifi = None
+
+try:
+    import truststore
+except ImportError:
+    truststore = None
 
 
 load_env_file()
 
 
 NOTION_API_BASE = "https://api.notion.com/v1"
-DEFAULT_NOTION_VERSION = "2026-03-11"
+DEFAULT_NOTION_VERSION = "2025-09-03"
 LEGACY_NOTION_VERSION = "2022-06-28"
 NOTION_TIMEOUT_SECONDS = 30
 NOTION_TITLE_LIMIT = 200
@@ -55,6 +66,32 @@ def _notion_headers(*, legacy: bool) -> dict[str, str]:
     }
 
 
+def _ssl_context() -> Optional[ssl.SSLContext]:
+    if os.getenv("VOICE2NOTE_NOTION_INSECURE_SSL", "").strip().lower() in {"1", "true", "yes"}:
+        return ssl._create_unverified_context()
+
+    if truststore is not None:
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+    cafile = certifi.where() if certifi is not None else None
+    context = ssl.create_default_context(cafile=cafile)
+
+    if hasattr(ssl, "enum_certificates"):
+        pem_certs: list[str] = []
+        for store_name in ("ROOT", "CA"):
+            try:
+                certificates = ssl.enum_certificates(store_name)
+            except Exception:
+                continue
+            for cert_bytes, encoding, _trust in certificates:
+                if encoding == "x509_asn":
+                    pem_certs.append(ssl.DER_cert_to_PEM_cert(cert_bytes))
+        if pem_certs:
+            context.load_verify_locations(cadata="\n".join(pem_certs))
+
+    return context
+
+
 def _request_json(
     method: str,
     path: str,
@@ -70,7 +107,7 @@ def _request_json(
         method=method,
     )
     try:
-        with request.urlopen(req, timeout=NOTION_TIMEOUT_SECONDS) as response:
+        with request.urlopen(req, timeout=NOTION_TIMEOUT_SECONDS, context=_ssl_context()) as response:
             return json.loads(response.read().decode("utf-8"))
     except error.HTTPError as exc:
         response_text = exc.read().decode("utf-8", errors="replace")

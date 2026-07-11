@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice2Note Local</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <div class="brand">Voice2Note</div>
+      <div class="product-state">Local workspace</div>
+    </div>
+    <div class="topbar-actions">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span>Local AI ready</span>
+      <button id="refresh-button" class="button secondary" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <nav class="sidebar" aria-label="Workspace views">
+      <button class="nav-item active" data-view="notes" type="button">Notes</button>
+      <button class="nav-item" data-view="tasks" type="button">Tasks</button>
+      <button class="nav-item" data-view="projects" type="button">Projects</button>
+    </nav>
+
+    <main>
+      <section class="stats-band" aria-label="Workspace summary">
+        <div><strong id="stat-notes">0</strong><span>Notes</span></div>
+        <div><strong id="stat-review">0</strong><span>Needs review</span></div>
+        <div><strong id="stat-tasks">0</strong><span>Open tasks</span></div>
+        <div><strong id="stat-projects">0</strong><span>Projects</span></div>
+      </section>
+
+      <section id="notes-view" class="view active">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Inbox</p>
+            <h1>Voice notes</h1>
+          </div>
+          <label class="search-field">
+            <span class="sr-only">Search notes</span>
+            <input id="note-search" type="search" placeholder="Search notes">
+          </label>
+        </div>
+        <div class="table-wrap">
+          <table class="notes-table">
+            <colgroup>
+              <col class="notes-col-note">
+              <col class="notes-col-source">
+              <col class="notes-col-type">
+              <col class="notes-col-status">
+              <col class="notes-col-count">
+              <col class="notes-col-count">
+              <col class="notes-col-notion">
+              <col class="notes-col-updated">
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Note</th>
+                <th>Source</th>
+                <th>Type</th>
+                <th>Status</th>
+                <th>Lessons</th>
+                <th>Tasks</th>
+                <th>Notion</th>
+                <th>Updated</th>
+              </tr>
+            </thead>
+            <tbody id="notes-table"></tbody>
+          </table>
+          <div id="notes-empty" class="empty-state" hidden>No notes yet.</div>
+        </div>
+      </section>
+
+      <section id="tasks-view" class="view">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Queue</p>
+            <h1>Extracted tasks</h1>
+          </div>
+          <select id="task-filter" aria-label="Filter task status">
+            <option value="">All statuses</option>
+            <option value="inbox">Inbox</option>
+            <option value="next">Next</option>
+            <option value="done">Done</option>
+            <option value="dismissed">Dismissed</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Task</th>
+                <th>Project</th>
+                <th>Source</th>
+                <th>Confidence</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="tasks-table"></tbody>
+          </table>
+          <div id="tasks-empty" class="empty-state" hidden>No tasks in this view.</div>
+        </div>
+      </section>
+
+      <section id="projects-view" class="view">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Workspace</p>
+            <h1>Projects</h1>
+          </div>
+          <form id="project-form" class="inline-form">
+            <input id="project-name" type="text" placeholder="New project" required>
+            <button class="button primary" type="submit">Add project</button>
+          </form>
+        </div>
+        <div id="projects-list" class="project-list"></div>
+        <div id="projects-empty" class="empty-state" hidden>No projects yet.</div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="note-dialog">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow" id="dialog-source-id"></p>
+        <h2 id="dialog-title">Note</h2>
+      </div>
+      <button id="dialog-close" class="button secondary" type="button">Close</button>
+    </div>
+    <div id="dialog-content" class="dialog-content"></div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

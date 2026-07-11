@@ -21,6 +21,22 @@ class StreamType(str, Enum):
 
 
 @dataclass
+class ActionItem:
+    title: str
+    project: Optional[str] = None
+    confidence: float = 0.0
+
+
+@dataclass
+class NoteEnrichment:
+    summary: str = ""
+    lessons_learned: list[str] = field(default_factory=list)
+    actions: list[ActionItem] = field(default_factory=list)
+    provider: str = ""
+    model: str = ""
+
+
+@dataclass
 class AudioAsset:
     source_path: Path
     backup_path: Optional[Path] = None
@@ -34,6 +50,7 @@ class TranscriptBundle:
     raw_text: str = ""
     cleaned_text: str = ""
     structured_text: str = ""
+    enrichment: NoteEnrichment = field(default_factory=NoteEnrichment)
     source_filename: str = ""
     source_id: str = ""
     raw_transcript_path: Optional[Path] = None
@@ -55,6 +72,7 @@ class ProcessingResult:
     asset: AudioAsset
     transcript: TranscriptBundle
     decision: ProcessingDecision
+    storage_result: dict[str, Any] = field(default_factory=dict)
     notion_result: dict[str, Any] = field(default_factory=dict)
     completed: bool = False
     timestamp: str = field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
