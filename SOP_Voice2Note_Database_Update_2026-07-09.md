@@ -208,7 +208,7 @@ Actions are written into the note's `Actions` property as checklist-style lines.
 
 The local SQLite row records the Notion page ID, page URL, sync status, sync timestamp, and error text. Repeated syncs update the same Notion page when local page metadata is present. If local page metadata is missing, Voice2Note searches by the full note title and recording-number suffix before creating a new page.
 
-Individual task-row sync to `Tasks (Private)` is available only when `NOTION_TASKS_DATA_SOURCE_ID` is configured and the target database is shared with the `voice2note` integration.
+Individual task rows sync to `Actions - Voice Notes` when `NOTION_TASKS_DATA_SOURCE_ID` is configured and the target database is shared with the `voice2note` integration. Each row includes Action, Status, Source, Confidence, Recorded, its Voice Note relation, and the locally assigned project in the `Project Name` text field.
 
 ## Verification Checks
 

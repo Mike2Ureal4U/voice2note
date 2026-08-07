@@ -14,7 +14,13 @@ from config import (
     ensure_directories,
 )
 from helpers import logger, sha256_file
-from main import SUPPORTED_AUDIO_SUFFIXES, process_audio_files
+from intake_processor import (
+    SUPPORTED_SUFFIXES,
+    import_email_attachments,
+    process_file_source,
+    save_upload,
+)
+from intake_storage import IntakeStorage
 
 
 POLL_SECONDS = 10
@@ -34,7 +40,7 @@ def iter_intake_files() -> list[Path]:
     for path in INTAKE_DIR.iterdir():
         if not path.is_file():
             continue
-        if path.suffix.lower() not in SUPPORTED_AUDIO_SUFFIXES:
+        if path.suffix.lower() not in SUPPORTED_SUFFIXES:
             continue
         files.append(path)
     return sorted(files)
@@ -233,9 +239,36 @@ def process_intake_file(source_path: Path) -> bool:
 
     logger.info("Processing intake file: %s", source_path)
     try:
-        inbox_path = import_audio_file(source_path)
-        archive_source_file(source_path, success=True)
-        process_audio_files([inbox_path])
+        wait_until_file_is_ready(source_path)
+        storage = IntakeStorage()
+        package_id = storage.create_package(
+            title=source_path.stem,
+            category="Drive intake",
+            tags=["drive-intake"],
+            source_channel="google_drive",
+        )
+        with source_path.open("rb") as source_handle:
+            stored_path, byte_size, checksum = save_upload(
+                package_id, source_path.name, source_handle
+            )
+        source_id = storage.add_source(
+            package_id,
+            source_kind="email" if source_path.suffix.lower() == ".eml" else "file",
+            original_name=source_path.name,
+            display_name=source_path.name,
+            stored_path=stored_path,
+            mime_type="",
+            checksum=checksum,
+            byte_size=byte_size,
+        )
+        process_file_source(source_id, storage=storage)
+        if stored_path.suffix.lower() == ".eml":
+            import_email_attachments(package_id, source_id, stored_path, storage=storage)
+        processed_source = storage.get_source(source_id)
+        archive_source_file(
+            source_path,
+            success=bool(processed_source and processed_source["status"] == "complete"),
+        )
     except FileNotFoundError:
         logger.warning("Intake file disappeared during processing: %s", source_path)
     except Exception:
@@ -257,6 +290,9 @@ def watch_intake_folder() -> None:
     logger.info("Watching intake folder: %s", INTAKE_DIR)
     try:
         while True:
+            if INTAKE_DIR.exists():
+                INTAKE_PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+                INTAKE_FAILED_DIR.mkdir(parents=True, exist_ok=True)
             intake_files = iter_intake_files()
             if not intake_files:
                 time.sleep(POLL_SECONDS)

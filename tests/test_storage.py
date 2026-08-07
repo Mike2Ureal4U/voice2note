@@ -80,6 +80,8 @@ class Voice2NoteStorageTests(unittest.TestCase):
         self.assertTrue(self.storage.update_note_status(result["note_id"], "approved"))
 
         self.assertEqual(self.storage.list_tasks()[0]["status"], "done")
+        self.assertEqual(self.storage.list_tasks()[0]["note_summary"], "Summary")
+        self.assertEqual(self.storage.list_tasks()[0]["note_id"], result["note_id"])
         self.assertEqual(self.storage.get_note(result["note_id"])["status"], "approved")
 
     def test_records_notion_sync_metadata(self):
@@ -103,6 +105,38 @@ class Voice2NoteStorageTests(unittest.TestCase):
         self.assertEqual(note["notion_page_id"], "notion-note-id")
         self.assertEqual(note["tasks"][0]["notion_sync_status"], "synced")
         self.assertEqual(note["tasks"][0]["notion_page_id"], "notion-task-id")
+
+    def test_edits_note_content_and_reconciles_lessons_and_tasks(self):
+        result = self.storage.save_note(self.transcript, self.decision)
+        note = self.storage.get_note(result["note_id"])
+        original_task_id = note["tasks"][0]["id"]
+
+        updated = self.storage.update_note_content(
+            result["note_id"],
+            summary="Updated summary",
+            cleaned_transcript="Corrected transcript",
+            lessons=[{"text": "Replacement lesson"}],
+            tasks=[
+                {
+                    "title": "New manual task",
+                    "status": "next",
+                    "project_id": note["tasks"][0]["project_id"],
+                }
+            ],
+        )
+
+        self.assertTrue(updated)
+        note = self.storage.get_note(result["note_id"])
+        self.assertEqual(note["summary"], "Updated summary")
+        self.assertEqual(note["cleaned_transcript"], "Corrected transcript")
+        self.assertEqual([lesson["text"] for lesson in note["lessons"]], ["Replacement lesson"])
+        active_tasks = [task for task in note["tasks"] if task["status"] != "dismissed"]
+        self.assertEqual(len(active_tasks), 1)
+        self.assertEqual(active_tasks[0]["title"], "New manual task")
+        self.assertEqual(active_tasks[0]["confidence"], 1.0)
+        dismissed_task = next(task for task in note["tasks"] if task["id"] == original_task_id)
+        self.assertEqual(dismissed_task["status"], "dismissed")
+        self.assertEqual(self.storage.list_notes()[0]["task_count"], 1)
 
 
 if __name__ == "__main__":

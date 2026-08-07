@@ -273,7 +273,7 @@ class Voice2NoteStorage:
                 """
                 SELECT
                     n.*,
-                    COUNT(DISTINCT t.id) AS task_count,
+                    COUNT(DISTINCT CASE WHEN t.status != 'dismissed' THEN t.id END) AS task_count,
                     COUNT(DISTINCT l.id) AS lesson_count
                 FROM notes n
                 LEFT JOIN tasks t ON t.note_id = n.id
@@ -326,7 +326,8 @@ class Voice2NoteStorage:
                 t.*,
                 p.name AS project_name,
                 n.source_id,
-                n.source_filename
+                n.source_filename,
+                n.summary AS note_summary
             FROM tasks t
             JOIN notes n ON n.id = t.note_id
             LEFT JOIN projects p ON p.id = t.project_id
@@ -402,6 +403,145 @@ class Voice2NoteStorage:
                 (status, _timestamp(), note_id),
             )
         return cursor.rowcount > 0
+
+    def update_note_content(
+        self,
+        note_id: int,
+        *,
+        summary: str,
+        cleaned_transcript: str,
+        lessons: list[dict[str, Any]],
+        tasks: list[dict[str, Any]],
+    ) -> bool:
+        valid_task_statuses = {"inbox", "next", "done", "dismissed"}
+        normalized_lessons: list[tuple[Optional[int], str]] = []
+        for lesson in lessons:
+            text = str(lesson.get("text", "")).strip()
+            if not text:
+                raise ValueError("Lesson text cannot be empty.")
+            lesson_id = lesson.get("id")
+            normalized_lessons.append(
+                (int(lesson_id) if lesson_id is not None else None, text)
+            )
+
+        normalized_tasks: list[dict[str, Any]] = []
+        for task in tasks:
+            title = str(task.get("title", "")).strip()
+            if not title:
+                raise ValueError("Task title cannot be empty.")
+            status = str(task.get("status", "inbox"))
+            if status not in valid_task_statuses:
+                raise ValueError("Invalid task status.")
+            task_id = task.get("id")
+            project_id = task.get("project_id")
+            normalized_tasks.append(
+                {
+                    "id": int(task_id) if task_id is not None else None,
+                    "title": title,
+                    "status": status,
+                    "project_id": int(project_id) if project_id is not None else None,
+                }
+            )
+
+        now = _timestamp()
+        with self.connect() as connection:
+            note_exists = connection.execute(
+                "SELECT 1 FROM notes WHERE id = ?", (note_id,)
+            ).fetchone()
+            if note_exists is None:
+                return False
+
+            existing_lesson_ids = {
+                int(row["id"])
+                for row in connection.execute(
+                    "SELECT id FROM lessons WHERE note_id = ?", (note_id,)
+                ).fetchall()
+            }
+            supplied_lesson_ids = {
+                lesson_id for lesson_id, _text in normalized_lessons if lesson_id is not None
+            }
+            if not supplied_lesson_ids.issubset(existing_lesson_ids):
+                raise ValueError("A lesson does not belong to this note.")
+
+            existing_task_ids = {
+                int(row["id"])
+                for row in connection.execute(
+                    "SELECT id FROM tasks WHERE note_id = ?", (note_id,)
+                ).fetchall()
+            }
+            supplied_task_ids = {
+                task["id"] for task in normalized_tasks if task["id"] is not None
+            }
+            if not supplied_task_ids.issubset(existing_task_ids):
+                raise ValueError("A task does not belong to this note.")
+
+            connection.execute(
+                """
+                UPDATE notes
+                SET summary = ?, cleaned_transcript = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (summary.strip(), cleaned_transcript.strip(), now, note_id),
+            )
+
+            removed_lesson_ids = existing_lesson_ids - supplied_lesson_ids
+            if removed_lesson_ids:
+                connection.executemany(
+                    "DELETE FROM lessons WHERE id = ?",
+                    ((lesson_id,) for lesson_id in removed_lesson_ids),
+                )
+            for position, (lesson_id, text) in enumerate(normalized_lessons):
+                if lesson_id is None:
+                    connection.execute(
+                        "INSERT INTO lessons (note_id, text, position) VALUES (?, ?, ?)",
+                        (note_id, text, position),
+                    )
+                else:
+                    connection.execute(
+                        "UPDATE lessons SET text = ?, position = ? WHERE id = ?",
+                        (text, position, lesson_id),
+                    )
+
+            removed_task_ids = existing_task_ids - supplied_task_ids
+            if removed_task_ids:
+                connection.executemany(
+                    "UPDATE tasks SET status = 'dismissed', updated_at = ? WHERE id = ?",
+                    ((now, task_id) for task_id in removed_task_ids),
+                )
+            for task in normalized_tasks:
+                if task["id"] is None:
+                    connection.execute(
+                        """
+                        INSERT INTO tasks (
+                            note_id, project_id, title, confidence, status,
+                            created_at, updated_at
+                        ) VALUES (?, ?, ?, 1.0, ?, ?, ?)
+                        """,
+                        (
+                            note_id,
+                            task["project_id"],
+                            task["title"],
+                            task["status"],
+                            now,
+                            now,
+                        ),
+                    )
+                else:
+                    connection.execute(
+                        """
+                        UPDATE tasks
+                        SET title = ?, status = ?, project_id = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            task["title"],
+                            task["status"],
+                            task["project_id"],
+                            now,
+                            task["id"],
+                        ),
+                    )
+        return True
 
     def update_note_notion_sync(
         self,

@@ -27,7 +27,12 @@ from storage import Voice2NoteStorage
 from transcription import save_raw_transcript, transcribe_audio_local
 
 
-def process_audio_file(audio_path: Path) -> ProcessingResult:
+def process_audio_file(
+    audio_path: Path,
+    *,
+    source_filename: str | None = None,
+    source_id: str | None = None,
+) -> ProcessingResult:
     logger.info("Starting processing for: %s", audio_path)
 
     asset = AudioAsset(source_path=audio_path)
@@ -64,8 +69,8 @@ def process_audio_file(audio_path: Path) -> ProcessingResult:
         decision.issues.append(f"Transcription failed: {exc}")
         return make_result(asset, transcript, decision, completed=False)
 
-    transcript.source_filename = audio_path.name
-    transcript.source_id = build_source_id(audio_path)
+    transcript.source_filename = source_filename or audio_path.name
+    transcript.source_id = source_id or build_source_id(audio_path)
     transcript.raw_transcript_path = save_raw_transcript(
         audio_path,
         transcript.raw_text,
