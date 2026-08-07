@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Voice2Note Local</title>
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v=intake-1">
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,7 @@
   <div class="app-shell">
     <nav class="sidebar" aria-label="Workspace views">
       <button class="nav-item active" data-view="notes" type="button">Notes</button>
+      <button class="nav-item" data-view="intake" type="button">Intake</button>
       <button class="nav-item" data-view="tasks" type="button">Tasks</button>
       <button class="nav-item" data-view="projects" type="button">Projects</button>
     </nav>
@@ -32,6 +33,41 @@
         <div><strong id="stat-review">0</strong><span>Needs review</span></div>
         <div><strong id="stat-tasks">0</strong><span>Open tasks</span></div>
         <div><strong id="stat-projects">0</strong><span>Projects</span></div>
+      </section>
+
+      <section id="intake-view" class="view">
+        <div class="view-heading">
+          <div>
+            <p class="eyebrow">Unified sources</p>
+            <h1>Intake</h1>
+          </div>
+          <label class="search-field">
+            <span class="sr-only">Search indexed intake</span>
+            <input id="intake-search" type="search" placeholder="Search names, tags, categories, and content">
+          </label>
+        </div>
+
+        <form id="intake-form" class="intake-form">
+          <div class="intake-form-heading">
+            <div>
+              <h2>Add information</h2>
+              <p class="muted">Combine files and web links into one searchable package.</p>
+            </div>
+            <button class="button primary" type="submit">Process intake</button>
+          </div>
+          <div class="intake-fields">
+            <label>Package title<input name="title" type="text" placeholder="Example: August client research"></label>
+            <label>Category<input name="category" type="text" placeholder="Research, client, personal..."></label>
+            <label class="wide-field">Tags<input name="tags" type="text" placeholder="Comma-separated: tax, 2026, receipts"></label>
+            <label class="wide-field">Description<textarea name="description" rows="3" placeholder="Optional context for future retrieval"></textarea></label>
+            <label class="wide-field upload-field">Files<input name="files" type="file" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.eml,.mp3,.wav,.m4a,.mp4,.aac,.mov,.mpeg,.mpg"></label>
+            <label class="wide-field">Web links<textarea name="links" rows="3" placeholder="One public http(s) link per line"></textarea></label>
+          </div>
+          <p class="muted form-help">Original filenames are preserved. You can assign cleaner display names after processing.</p>
+        </form>
+
+        <div id="intake-list" class="intake-list"></div>
+        <div id="intake-empty" class="empty-state" hidden>No intake packages yet.</div>
       </section>
 
       <section id="notes-view" class="view active">
@@ -90,14 +126,25 @@
           </select>
         </div>
         <div class="table-wrap">
-          <table>
+          <table class="tasks-table">
+            <colgroup>
+              <col class="tasks-col-task">
+              <col class="tasks-col-summary">
+              <col class="tasks-col-project">
+              <col class="tasks-col-source">
+              <col class="tasks-col-confidence">
+              <col class="tasks-col-status">
+              <col class="tasks-col-actions">
+            </colgroup>
             <thead>
               <tr>
                 <th>Task</th>
+                <th>Note summary</th>
                 <th>Project</th>
-                <th>Source</th>
+                <th>Associated note</th>
                 <th>Confidence</th>
                 <th>Status</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody id="tasks-table"></tbody>
@@ -134,7 +181,18 @@
     <div id="dialog-content" class="dialog-content"></div>
   </dialog>
 
+  <dialog id="intake-dialog">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow">Intake package</p>
+        <h2 id="intake-dialog-title">Intake</h2>
+      </div>
+      <button id="intake-dialog-close" class="button secondary" type="button">Close</button>
+    </div>
+    <div id="intake-dialog-content" class="dialog-content"></div>
+  </dialog>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=intake-1"></script>
 </body>
 </html>

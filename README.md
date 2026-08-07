@@ -155,9 +155,15 @@ http://127.0.0.1:8765
 
 The app contains:
 
+- **Intake** for files, saved emails, web links, tags, categories, naming, and search.
 - **Notes** for summaries, lessons, transcripts, approval, and archiving.
 - **Tasks** for extracted actions, status changes, and project assignment.
 - **Projects** for project creation and task counts.
+
+Open a note and select **Edit note** to revise its summary or transcript, add or
+remove lessons, and add, remove, rename, reassign, or change the status of its
+actions. Saving is atomic. Removed actions are marked `dismissed` so a later
+Notion sync can propagate their status instead of leaving an active orphan task.
 
 ### Start the watcher
 
@@ -208,10 +214,90 @@ SQLite database       -> data\voice2note.db
 Supported intake formats:
 
 ```text
-.mp3  .wav  .m4a  .mp4  .aac
+.pdf  .docx  .txt  .md  .csv  .json  .html  .htm  .eml
+.mp3  .wav   .m4a .mp4  .aac  .mov   .mpeg .mpg
 ```
 
 Files smaller than 32,000 bytes fail the current basic audio-quality check.
+
+## Unified Intake
+
+Open **Intake** in the local web app to create a package containing any mixture
+of supported files and public web links. A package has an editable title,
+category, description, and comma-separated tags. Each source also has an
+editable display name. Voice2Note always preserves the original filename and
+stored file; changing the display name does not rename or overwrite the source.
+
+The intake index searches package titles, categories, tags, source display
+names, and extracted document, email, transcript, and web-page text. Each
+successfully processed source links to the note generated from that source.
+
+Saved `.eml` messages are processed as complete sources. Voice2Note indexes the
+message headers and body, then imports every supported attachment as another
+source in the same package.
+
+### Ad-hoc Gmail intake
+
+Gmail collection is deliberately label-based. It does not process the entire
+mailbox. Apply the Gmail label `Voice2Note` only to messages that should enter
+the system. After Voice2Note has preserved and processed a message, it adds
+`Voice2Note/Processed`. A failed message is not marked processed, so it remains
+retryable.
+
+One-time Gmail setup:
+
+1. Create or select a Google Cloud project and enable the Gmail API.
+2. Configure the OAuth consent screen and create an OAuth client with the
+   **Desktop app** application type.
+3. Download the client JSON, rename it to `gmail_credentials.json`, and place it
+   in `C:\Projects\voice2note`.
+4. Run `authorize_gmail.ps1`. A browser opens for Gmail authorization. The local
+   refresh token is stored under the ignored `data\gmail` directory.
+5. In Gmail, apply the `Voice2Note` label to a test message.
+6. Run `start_gmail_watcher.ps1` in its own PowerShell window.
+
+For a separate Gmail address used only for selectively forwarded intake, set
+this in `.env` instead:
+
+```text
+GMAIL_INTAKE_QUERY=in:inbox -label:Voice2Note/Processed
+```
+
+The default same-mailbox query is narrower:
+
+```text
+GMAIL_INTAKE_QUERY=label:Voice2Note -label:Voice2Note/Processed
+```
+
+Optional subject organization is supported:
+
+```text
+Quarterly receipts [category: Finance] [tags: tax, 2026, receipts]
+```
+
+Gmail message IDs are stored as deduplication keys. Restarting the watcher or
+reapplying the intake label will not create another package for the same
+message. OAuth client files and tokens are excluded from Git.
+
+The Google Drive watcher now accepts the unified format list above. It assigns
+the `drive-intake` tag and `Drive intake` category automatically.
+
+Original intake files are stored under:
+
+```text
+data\intake\package_######
+```
+
+Important limits and review cases:
+
+- Local web uploads are limited to 500 MB per file.
+- Web captures are limited to public HTTP(S) addresses and 20 MB.
+- Password-protected or image-only PDFs require manual review; OCR is not yet
+  included.
+- Unsupported email attachments remain represented by the original `.eml`, but
+  are not extracted as separate sources.
+- Failed sources remain visible with their error instead of being silently
+  discarded.
 
 ## Local AI Operations
 
@@ -332,18 +418,23 @@ error text. Repeated syncs update the same page. If local page metadata is
 missing, Voice2Note searches by the full note title and then by the recording
 number suffix before creating a new page.
 
-Individual action rows can also sync to `Tasks (Private)` when that database is
+Individual action rows also sync to `Actions - Voice Notes` when that database is
 shared with the `voice2note` integration and exposes this API schema:
 
 ```text
-Task Title          title
-Source              select
-Voice Note (Inbox)  relation
-Project             relation
+Action       title
+Status       status
+Source       rich_text
+Confidence   number (percent format)
+Recorded     date
+Voice Note   relation
+Project Name  rich_text
 ```
 
-Until that schema is available, the note sync still succeeds and reports that
-its individual task rows remain local.
+The `Project Name` field receives the local project name. It is intentionally
+plain text, so the separate Notion Projects database does not need to be shared
+with the integration. The distinct name avoids conflicting with Notion's hidden
+`Project` relation when its related database is not shared.
 
 ## Configuration
 
@@ -367,14 +458,12 @@ Active Notion sync settings:
 ```dotenv
 NOTION_API_VERSION=2025-09-03
 NOTION_VOICE_NOTES_DATA_SOURCE_ID=example-id
-NOTION_TASKS_DATA_SOURCE_ID=
+NOTION_TASKS_DATA_SOURCE_ID=example-id
 NOTION_SOURCE_NAME=Home computer
 NOTION_STATUS_NAME=New
 ```
 
-`NOTION_TASKS_DATA_SOURCE_ID` stays blank until the correct task database is
-shared with the integration. The Notion API token remains in the local `.env`
-file and must not be committed.
+The Notion API token remains in the local `.env` file and must not be committed.
 
 The Google Drive intake path and local storage paths are defined in
 `config.py`.

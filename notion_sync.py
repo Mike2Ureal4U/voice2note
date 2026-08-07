@@ -19,10 +19,20 @@ NOTE_REQUIRED_PROPERTIES = {
     "Status": "status",
 }
 TASK_REQUIRED_PROPERTIES = {
-    "Task Title": "title",
-    "Source": "select",
-    "Voice Note (Inbox)": "relation",
-    "Project": "relation",
+    "Action": "title",
+    "Status": "status",
+    "Source": "rich_text",
+    "Confidence": "number",
+    "Recorded": "date",
+    "Voice Note": "relation",
+    "Project Name": "rich_text",
+}
+
+TASK_STATUS_NAMES = {
+    "inbox": "Inbox",
+    "next": "Next",
+    "done": "Done",
+    "dismissed": "Dismissed",
 }
 
 
@@ -88,6 +98,8 @@ def _note_title(note: dict[str, Any]) -> str:
 def _actions_text(tasks: list[dict[str, Any]]) -> str:
     lines = []
     for task in tasks:
+        if task.get("status") == "dismissed":
+            continue
         project = f" ({task['project_name']})" if task.get("project_name") else ""
         lines.append(f"[ ]{project} {task['title']}")
     return "\n".join(lines)
@@ -210,28 +222,32 @@ def _upsert_note_page(
 
 def _build_task_properties(
     task: dict[str, Any],
+    note: dict[str, Any],
     note_page_id: str,
 ) -> dict[str, Any]:
     properties: dict[str, Any] = {
-        "Task Title": {"title": _title(task["title"])},
-        "Source": {"select": {"name": "Voice note"}},
-        "Voice Note (Inbox)": {
+        "Action": {"title": _title(task["title"])},
+        "Status": {
+            "status": {"name": TASK_STATUS_NAMES.get(task["status"], "Inbox")}
+        },
+        "Source": {"rich_text": _rich_text(note["source_filename"])},
+        "Confidence": {"number": float(task["confidence"])},
+        "Recorded": {"date": {"start": note["created_at"]}},
+        "Voice Note": {
             "relation": [{"id": note_page_id}],
         },
+        "Project Name": {"rich_text": _rich_text(task.get("project_name") or "")},
     }
-    if task.get("project_notion_page_id"):
-        properties["Project"] = {
-            "relation": [{"id": task["project_notion_page_id"]}],
-        }
     return properties
 
 
 def _upsert_task_page(
     task: dict[str, Any],
+    note: dict[str, Any],
     note_page_id: str,
     tasks_data_source_id: str,
 ) -> dict[str, Any]:
-    properties = _build_task_properties(task, note_page_id)
+    properties = _build_task_properties(task, note, note_page_id)
     page_id = task.get("notion_page_id")
     if page_id:
         page = _request_json(
@@ -287,7 +303,12 @@ def _sync_tasks(
     for task in note["tasks"]:
         storage.update_task_notion_sync(task["id"], status="syncing")
         try:
-            result = _upsert_task_page(task, note_page_id, tasks_data_source_id)
+            result = _upsert_task_page(
+                task,
+                note,
+                note_page_id,
+                tasks_data_source_id,
+            )
             storage.update_task_notion_sync(
                 task["id"],
                 status="synced",
