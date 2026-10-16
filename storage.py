@@ -9,6 +9,7 @@ from typing import Any, Iterator, Optional
 
 from config import DATABASE_PATH
 from models import ProcessingDecision, TranscriptBundle
+from note_naming import topic_label
 
 
 SCHEMA = """
@@ -39,8 +40,16 @@ CREATE TABLE IF NOT EXISTS notes (
 CREATE TABLE IF NOT EXISTS lessons (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
     text TEXT NOT NULL,
-    position INTEGER NOT NULL DEFAULT 0
+    position INTEGER NOT NULL DEFAULT 0,
+    lesson_type TEXT NOT NULL DEFAULT 'Lesson',
+    confidence REAL NOT NULL DEFAULT 1.0,
+    notion_page_id TEXT,
+    notion_page_url TEXT,
+    notion_sync_status TEXT NOT NULL DEFAULT 'not_synced',
+    notion_synced_at TEXT,
+    notion_sync_error TEXT
 );
 
 CREATE TABLE IF NOT EXISTS projects (
@@ -48,6 +57,10 @@ CREATE TABLE IF NOT EXISTS projects (
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
     active INTEGER NOT NULL DEFAULT 1,
     notion_page_id TEXT,
+    notion_page_url TEXT,
+    notion_sync_status TEXT NOT NULL DEFAULT 'not_synced',
+    notion_synced_at TEXT,
+    notion_sync_error TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -74,19 +87,35 @@ CREATE INDEX IF NOT EXISTS idx_lessons_note_id ON lessons(note_id);
 """
 
 DEFAULT_PROJECTS = {
-    "Sample 1": "example-id",
-    "Sample 2": "example-id",
-    "Sample 3": "example-id",
-    "Sample 5": "example-id",
-    "Sample 6": "example-id",
-    "Sample 7": "example-id",
-    "Sample 8": "example-id",
-    "Sample 9": "example-id",
-    "Sample 10": "example-id",
+    "Sample 1": None,
+    "Sample 2": None,
+    "Sample 3": None,
+    "Sample 5": None,
+    "Sample 6": None,
+    "Sample 7": None,
+    "Sample 8": None,
+    "Sample 9": None,
+    "Sample 10": None,
+    "Miscellaneous": None,
 }
 
 MIGRATION_COLUMNS = {
+    "lessons": {
+        "project_id": "INTEGER REFERENCES projects(id) ON DELETE SET NULL",
+        "lesson_type": "TEXT NOT NULL DEFAULT 'Lesson'",
+        "confidence": "REAL NOT NULL DEFAULT 1.0",
+        "notion_page_id": "TEXT",
+        "notion_page_url": "TEXT",
+        "notion_sync_status": "TEXT NOT NULL DEFAULT 'not_synced'",
+        "notion_synced_at": "TEXT",
+        "notion_sync_error": "TEXT",
+    },
     "notes": {
+        "topic_label": "TEXT NOT NULL DEFAULT ''",
+        "obsidian_export_status": "TEXT NOT NULL DEFAULT 'not_exported'",
+        "obsidian_path": "TEXT",
+        "obsidian_exported_at": "TEXT",
+        "obsidian_export_error": "TEXT",
         "notion_page_id": "TEXT",
         "notion_page_url": "TEXT",
         "notion_sync_status": "TEXT NOT NULL DEFAULT 'not_synced'",
@@ -95,6 +124,10 @@ MIGRATION_COLUMNS = {
     },
     "projects": {
         "notion_page_id": "TEXT",
+        "notion_page_url": "TEXT",
+        "notion_sync_status": "TEXT NOT NULL DEFAULT 'not_synced'",
+        "notion_synced_at": "TEXT",
+        "notion_sync_error": "TEXT",
     },
     "tasks": {
         "notion_page_id": "TEXT",
@@ -111,8 +144,12 @@ def _timestamp() -> str:
 
 
 class Voice2NoteStorage:
-    def __init__(self, database_path: Path = DATABASE_PATH):
+    def __init__(self, database_path: Path = DATABASE_PATH, *, obsidian_directory: Path | None = None):
         self.database_path = Path(database_path)
+        from obsidian_export import configured_directory
+        self.obsidian_directory = obsidian_directory
+        if obsidian_directory is None and self.database_path.resolve() == Path(DATABASE_PATH).resolve():
+            self.obsidian_directory = configured_directory()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -143,6 +180,32 @@ class Voice2NoteStorage:
                 """,
                 ((name, notion_page_id, now) for name, notion_page_id in DEFAULT_PROJECTS.items()),
             )
+            miscellaneous = connection.execute(
+                "SELECT id FROM projects WHERE name = 'Miscellaneous' COLLATE NOCASE"
+            ).fetchone()
+            if miscellaneous is None:
+                raise RuntimeError("Unable to initialize the Miscellaneous project.")
+            connection.execute(
+                "UPDATE tasks SET project_id = ? WHERE project_id IS NULL",
+                (int(miscellaneous["id"]),),
+            )
+            connection.executescript(
+                """
+                CREATE TRIGGER IF NOT EXISTS tasks_require_project_insert
+                BEFORE INSERT ON tasks
+                WHEN NEW.project_id IS NULL
+                BEGIN
+                    SELECT RAISE(ABORT, 'Every action requires a project.');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS tasks_require_project_update
+                BEFORE UPDATE OF project_id ON tasks
+                WHEN NEW.project_id IS NULL
+                BEGIN
+                    SELECT RAISE(ABORT, 'Every action requires a project.');
+                END;
+                """
+            )
 
     @staticmethod
     def _migrate_columns(connection: sqlite3.Connection) -> None:
@@ -172,9 +235,9 @@ class Voice2NoteStorage:
                 INSERT INTO notes (
                     source_id, source_filename, audio_path, note_type, stream_type,
                     status, raw_transcript, cleaned_transcript, structured_text,
-                    summary, issues_json, created_at, updated_at
+                    summary, topic_label, issues_json, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, 'review', ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 'review', ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(source_id) DO UPDATE SET
                     source_filename = excluded.source_filename,
                     audio_path = excluded.audio_path,
@@ -184,6 +247,7 @@ class Voice2NoteStorage:
                     cleaned_transcript = excluded.cleaned_transcript,
                     structured_text = excluded.structured_text,
                     summary = excluded.summary,
+                    topic_label = excluded.topic_label,
                     issues_json = excluded.issues_json,
                     updated_at = excluded.updated_at
                 """,
@@ -197,6 +261,8 @@ class Voice2NoteStorage:
                     transcript.cleaned_text,
                     transcript.structured_text,
                     transcript.enrichment.summary,
+                    topic_label(transcript.enrichment.topic_label,
+                                transcript.enrichment.summary or transcript.cleaned_text),
                     json.dumps(decision.issues),
                     now,
                     now,
@@ -240,7 +306,12 @@ class Voice2NoteStorage:
                 )
                 task_ids.append(int(cursor.lastrowid))
 
+        export_result = None
+        if self.obsidian_directory is not None:
+            from obsidian_export import export_note
+            export_result = export_note(self, note_id)
         return {
+            "obsidian_export": export_result,
             "success": True,
             "database_path": str(self.database_path),
             "note_id": note_id,
@@ -253,18 +324,19 @@ class Voice2NoteStorage:
         connection: sqlite3.Connection,
         project_name: Optional[str],
         now: str,
-    ) -> Optional[int]:
-        if not project_name:
-            return None
+    ) -> int:
+        project_name = project_name.strip() if project_name else "Miscellaneous"
         connection.execute(
             "INSERT OR IGNORE INTO projects (name, created_at) VALUES (?, ?)",
-            (project_name.strip(), now),
+            (project_name, now),
         )
         row = connection.execute(
             "SELECT id FROM projects WHERE name = ? COLLATE NOCASE",
-            (project_name.strip(),),
+            (project_name,),
         ).fetchone()
-        return int(row["id"]) if row else None
+        if row is None:
+            raise RuntimeError("Unable to resolve an action project.")
+        return int(row["id"])
 
     def list_notes(self, *, limit: int = 100) -> list[dict[str, Any]]:
         self.initialize()
@@ -296,7 +368,13 @@ class Voice2NoteStorage:
             if note is None:
                 return None
             lessons = connection.execute(
-                "SELECT id, text, position FROM lessons WHERE note_id = ? ORDER BY position, id",
+                """
+                SELECT l.*, p.name AS project_name
+                FROM lessons l
+                LEFT JOIN projects p ON p.id = l.project_id
+                WHERE l.note_id = ?
+                ORDER BY l.position, l.id
+                """,
                 (note_id,),
             ).fetchall()
             tasks = connection.execute(
@@ -451,6 +529,16 @@ class Voice2NoteStorage:
             if note_exists is None:
                 return False
 
+            miscellaneous = connection.execute(
+                "SELECT id FROM projects WHERE name = 'Miscellaneous' COLLATE NOCASE"
+            ).fetchone()
+            if miscellaneous is None:
+                raise RuntimeError("Miscellaneous project is unavailable.")
+            miscellaneous_id = int(miscellaneous["id"])
+            for task in normalized_tasks:
+                if task["project_id"] is None:
+                    task["project_id"] = miscellaneous_id
+
             existing_lesson_ids = {
                 int(row["id"])
                 for row in connection.execute(
@@ -552,9 +640,9 @@ class Voice2NoteStorage:
         page_url: Optional[str] = None,
         error: Optional[str] = None,
     ) -> bool:
-        if status not in {"not_synced", "syncing", "synced", "failed"}:
+        if status not in {"not_synced", "syncing", "synced", "partial", "failed"}:
             raise ValueError("Invalid Notion sync status.")
-        synced_at = _timestamp() if status == "synced" else None
+        synced_at = _timestamp() if status in {"synced", "partial"} else None
         with self.connect() as connection:
             cursor = connection.execute(
                 """
@@ -599,6 +687,60 @@ class Voice2NoteStorage:
             )
         return cursor.rowcount > 0
 
+    def update_lesson_notion_sync(
+        self,
+        lesson_id: int,
+        *,
+        status: str,
+        page_id: Optional[str] = None,
+        page_url: Optional[str] = None,
+        error: Optional[str] = None,
+    ) -> bool:
+        if status not in {"not_synced", "syncing", "synced", "failed", "skipped"}:
+            raise ValueError("Invalid Notion sync status.")
+        synced_at = _timestamp() if status == "synced" else None
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE lessons
+                SET notion_sync_status = ?,
+                    notion_page_id = COALESCE(?, notion_page_id),
+                    notion_page_url = COALESCE(?, notion_page_url),
+                    notion_synced_at = ?,
+                    notion_sync_error = ?
+                WHERE id = ?
+                """,
+                (status, page_id, page_url, synced_at, error, lesson_id),
+            )
+        return cursor.rowcount > 0
+
+    def update_project_notion_sync(
+        self,
+        project_id: int,
+        *,
+        status: str,
+        page_id: Optional[str] = None,
+        page_url: Optional[str] = None,
+        error: Optional[str] = None,
+    ) -> bool:
+        if status not in {"not_synced", "syncing", "synced", "failed"}:
+            raise ValueError("Invalid Notion sync status.")
+        synced_at = _timestamp() if status == "synced" else None
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE projects
+                SET notion_sync_status = ?,
+                    notion_page_id = COALESCE(?, notion_page_id),
+                    notion_page_url = COALESCE(?, notion_page_url),
+                    notion_synced_at = ?,
+                    notion_sync_error = ?
+                WHERE id = ?
+                """,
+                (status, page_id, page_url, synced_at, error, project_id),
+            )
+        return cursor.rowcount > 0
+
     def update_task(
         self,
         task_id: int,
@@ -622,7 +764,14 @@ class Voice2NoteStorage:
             updates.append("status = ?")
             parameters.append(status)
         if clear_project:
-            updates.append("project_id = NULL")
+            with self.connect() as connection:
+                miscellaneous = connection.execute(
+                    "SELECT id FROM projects WHERE name = 'Miscellaneous' COLLATE NOCASE"
+                ).fetchone()
+            if miscellaneous is None:
+                raise RuntimeError("Miscellaneous project is unavailable.")
+            updates.append("project_id = ?")
+            parameters.append(int(miscellaneous["id"]))
         elif project_id is not None:
             updates.append("project_id = ?")
             parameters.append(project_id)

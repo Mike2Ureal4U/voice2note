@@ -6,6 +6,7 @@ from typing import Any
 from urllib import error, request
 
 from models import ActionItem, NoteEnrichment
+from note_naming import topic_label
 
 
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
@@ -15,6 +16,7 @@ DEFAULT_OLLAMA_TIMEOUT_SECONDS = 180
 ENRICHMENT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
+        "topic_label": {"type": "string"},
         "summary": {"type": "string"},
         "lessons_learned": {
             "type": "array",
@@ -42,7 +44,7 @@ ENRICHMENT_SCHEMA: dict[str, Any] = {
             },
         },
     },
-    "required": ["summary", "lessons_learned", "actions"],
+    "required": ["topic_label", "summary", "lessons_learned", "actions"],
 }
 
 SYSTEM_PROMPT = """You extract useful information from voice-note transcripts.
@@ -50,6 +52,12 @@ Return only data supported by the transcript.
 
 Summary:
 - Write a concise factual summary.
+
+Topic label:
+- Set topic_label to one or two descriptive words identifying the main subject.
+- This labels the filename: use specific content, not "voice note" or "summary".
+- Examples: "circle visuals", "interview preparation", "Python environments".
+- Use only words supported by the transcript.
 
 Lessons learned:
 - Include durable insights, conclusions, or useful realizations.
@@ -127,6 +135,7 @@ def parse_enrichment_response(raw_content: str, *, model: str) -> NoteEnrichment
         )
 
     return NoteEnrichment(
+        topic_label=topic_label(parsed.get("topic_label", ""), summary),
         summary=summary.strip(),
         lessons_learned=lessons,
         actions=actions,

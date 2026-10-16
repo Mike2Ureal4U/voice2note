@@ -99,7 +99,10 @@ def process_audio_file(
         source_id=transcript.source_id,
         enrichment=transcript.enrichment,
     )
-    transcript.structured_note_path = save_structured_note(audio_path, transcript.structured_text)
+    transcript.structured_note_path = save_structured_note(
+        audio_path, transcript.structured_text, label=transcript.enrichment.topic_label,
+        content=transcript.enrichment.summary or transcript.cleaned_text,
+    )
 
     ready, readiness_issues = is_note_ready_for_db_update(transcript.structured_text, integrity_ok)
     decision.ready_for_db_update = ready

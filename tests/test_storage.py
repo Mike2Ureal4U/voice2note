@@ -56,10 +56,7 @@ class Voice2NoteStorageTests(unittest.TestCase):
         self.assertEqual(note["tasks"][0]["title"], "Email recruiter")
         self.assertEqual(note["tasks"][0]["project_name"], "Sample 6")
         self.assertEqual(note["notion_sync_status"], "not_synced")
-        self.assertEqual(
-            note["tasks"][0]["project_notion_page_id"],
-            "example-id",
-        )
+        self.assertIsNone(note["tasks"][0]["project_notion_page_id"])
 
     def test_reprocessing_updates_note_without_duplicate_children(self):
         first = self.storage.save_note(self.transcript, self.decision)

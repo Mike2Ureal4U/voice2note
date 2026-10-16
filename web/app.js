@@ -98,8 +98,8 @@ function renderNotes() {
       <td>${note.lesson_count}</td>
       <td>${note.task_count}</td>
       <td>
-        <span class="pill ${escapeHtml(note.notion_sync_status)}">
-          ${escapeHtml(note.notion_sync_status.replaceAll("_", " "))}
+        <span class="pill ${escapeHtml(note.obsidian_export_status)}">
+          ${escapeHtml(note.obsidian_export_status.replaceAll("_", " "))}
         </span>
       </td>
       <td class="muted">${formatDate(note.updated_at)}</td>
@@ -109,7 +109,7 @@ function renderNotes() {
 }
 
 function projectOptions(selectedId) {
-  const options = ['<option value="">No project</option>'];
+  const options = [];
   state.projects.forEach((project) => {
     const selected = Number(selectedId) === Number(project.id) ? "selected" : "";
     options.push(`<option value="${project.id}" ${selected}>${escapeHtml(project.name)}</option>`);
@@ -273,11 +273,11 @@ async function openNote(noteId) {
       <button class="button secondary note-edit-button" data-note-id="${note.id}" type="button">Edit note</button>
       <button class="button secondary note-status-button" data-note-id="${note.id}" data-status="archived" type="button">Archive</button>
       <button
-        class="button secondary notion-sync-button"
+        class="button secondary obsidian-export-button"
         data-note-id="${note.id}"
         type="button"
-        ${note.status === "approved" ? "" : "disabled"}
-      >Sync to Notion</button>
+        ${note.obsidian_export_status === "exported" ? "disabled" : ""}
+      >Export to Obsidian</button>
       <button class="button primary note-status-button" data-note-id="${note.id}" data-status="approved" type="button">Approve</button>
     </div>
     <section class="detail-section">
@@ -297,13 +297,13 @@ async function openNote(noteId) {
       <p>${escapeHtml(note.cleaned_transcript)}</p>
     </section>
     <section class="detail-section">
-      <h3>Notion</h3>
-      <div class="notion-status-row">
-        <span class="pill ${escapeHtml(note.notion_sync_status)}">${escapeHtml(note.notion_sync_status.replaceAll("_", " "))}</span>
-        ${note.notion_synced_at ? `<span class="muted">${formatDate(note.notion_synced_at)}</span>` : ""}
+      <h3>Obsidian</h3>
+      <div class="obsidian-status-row">
+        <span class="pill ${escapeHtml(note.obsidian_export_status)}">${escapeHtml(note.obsidian_export_status.replaceAll("_", " "))}</span>
+        ${note.obsidian_exported_at ? `<span class="muted">${formatDate(note.obsidian_exported_at)}</span>` : ""}
       </div>
-      ${note.notion_sync_error ? `<p class="muted">${escapeHtml(note.notion_sync_error)}</p>` : ""}
-      ${note.notion_page_url ? `<p><a href="${escapeHtml(note.notion_page_url)}" target="_blank" rel="noreferrer">Open in Notion</a></p>` : ""}
+      ${note.obsidian_export_error ? `<p class="muted">${escapeHtml(note.obsidian_export_error)}</p>` : ""}
+      ${note.obsidian_path ? `<p class="muted">${escapeHtml(note.obsidian_path)}</p>` : ""}<p class="muted">Exported once. Edits and review changes made afterward stay in their respective app.</p>
     </section>
   `;
   if (!elements.noteDialog.open) {
@@ -429,9 +429,7 @@ elements.tasksTable.addEventListener("change", async (event) => {
   if (!taskId) return;
   const payload = event.target.classList.contains("task-status")
     ? { status: event.target.value }
-    : event.target.value
-      ? { project_id: Number(event.target.value) }
-      : { clear_project: true };
+    : { project_id: Number(event.target.value) };
   try {
     await api(`/api/tasks/${taskId}`, {
       method: "PATCH",
@@ -596,23 +594,20 @@ document.querySelector("#dialog-content").addEventListener("click", async (event
     return;
   }
 
-  const syncButton = event.target.closest(".notion-sync-button");
+  const syncButton = event.target.closest(".obsidian-export-button");
   if (syncButton) {
     syncButton.disabled = true;
-    syncButton.textContent = "Syncing...";
+    syncButton.textContent = "Exporting...";
     try {
-      const result = await api(`/api/notes/${syncButton.dataset.noteId}/sync-notion`, {
+      const result = await api(`/api/notes/${syncButton.dataset.noteId}/export-obsidian`, {
         method: "POST",
       });
       elements.noteDialog.close();
       await loadAll();
-      const taskMessage = result.tasks.configured
-        ? `${result.tasks.synced} tasks synced.`
-        : `${result.tasks.skipped} tasks remain local.`;
-      showToast(`Notion note ${result.note.operation}. ${taskMessage}`);
+      showToast(result.already_exported ? "Already exported; existing note preserved." : "Note exported to Obsidian.");
     } catch (error) {
       syncButton.disabled = false;
-      syncButton.textContent = "Sync to Notion";
+      syncButton.textContent = "Export to Obsidian";
       showToast(error.message);
     }
     return;

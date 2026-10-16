@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import ssl
+import time
 from typing import Any, Optional
 from urllib import error, request
 
@@ -106,17 +107,25 @@ def _request_json(
         headers=_notion_headers(legacy=legacy),
         method=method,
     )
-    try:
-        with request.urlopen(req, timeout=NOTION_TIMEOUT_SECONDS, context=_ssl_context()) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except error.HTTPError as exc:
-        response_text = exc.read().decode("utf-8", errors="replace")
+    for attempt in range(5):
         try:
-            parsed = json.loads(response_text)
-        except json.JSONDecodeError:
-            parsed = {"message": response_text}
-        message = parsed.get("message") or parsed.get("code") or response_text
-        raise RuntimeError(f"Notion API error {exc.code}: {message}") from exc
+            with request.urlopen(
+                req, timeout=NOTION_TIMEOUT_SECONDS, context=_ssl_context()
+            ) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except error.HTTPError as exc:
+            response_text = exc.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(response_text)
+            except json.JSONDecodeError:
+                parsed = {"message": response_text}
+            if exc.code == 429 and attempt < 4:
+                retry_after = float(exc.headers.get("Retry-After", "1"))
+                time.sleep(max(0.5, retry_after))
+                continue
+            message = parsed.get("message") or parsed.get("code") or response_text
+            raise RuntimeError(f"Notion API error {exc.code}: {message}") from exc
+    raise RuntimeError("Notion API request exhausted all retries.")
 
 
 def _resolve_data_source_id(database_name: str) -> Optional[str]:

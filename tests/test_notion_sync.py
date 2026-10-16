@@ -12,9 +12,12 @@ from models import (
     TranscriptBundle,
 )
 from notion_sync import (
+    LESSON_REQUIRED_PROPERTIES,
     NOTE_REQUIRED_PROPERTIES,
+    PROJECT_REQUIRED_PROPERTIES,
     TASK_REQUIRED_PROPERTIES,
     NotionSyncError,
+    _rich_text,
     sync_note_to_notion,
 )
 from storage import Voice2NoteStorage
@@ -47,61 +50,165 @@ class NotionSyncTests(unittest.TestCase):
             stream_type=StreamType.PRIVATE,
         )
         self.note_id = self.storage.save_note(transcript, decision)["note_id"]
+        with self.storage.connect() as connection:
+            connection.execute(
+                """
+                UPDATE projects
+                SET notion_page_id = NULL, notion_page_url = NULL,
+                    notion_sync_status = 'not_synced'
+                """
+            )
 
     def tearDown(self):
         self.temp_dir.cleanup()
 
     @staticmethod
-    def _schema():
+    def _schema(properties):
         return {
             "properties": {
                 name: {"type": property_type}
-                for name, property_type in NOTE_REQUIRED_PROPERTIES.items()
+                for name, property_type in properties.items()
             }
         }
+
+    @staticmethod
+    def _environment():
+        return {
+            "NOTION_MEETINGS_NOTES_DATA_SOURCE_ID": "notes-data-source",
+            "NOTION_TASKS_DATA_SOURCE_ID": "tasks-data-source",
+            "NOTION_LESSONS_DATA_SOURCE_ID": "lessons-data-source",
+            "NOTION_PROJECTS_DATA_SOURCE_ID": "projects-data-source",
+        }
+
+    def _full_sync_fake(self, requests):
+        schemas = {
+            "notes-data-source": self._schema(NOTE_REQUIRED_PROPERTIES),
+            "tasks-data-source": self._schema(TASK_REQUIRED_PROPERTIES),
+            "lessons-data-source": self._schema(LESSON_REQUIRED_PROPERTIES),
+            "projects-data-source": self._schema(PROJECT_REQUIRED_PROPERTIES),
+        }
+        page_ids = {
+            "notes-data-source": "notion-note-id",
+            "tasks-data-source": "notion-task-id",
+            "lessons-data-source": "notion-lesson-id",
+            "projects-data-source": "notion-project-id",
+        }
+
+        def fake_request(method, path, payload=None, *, legacy):
+            requests.append((method, path, payload, legacy))
+            if method == "GET" and path.startswith("/data_sources/"):
+                return schemas[path.rsplit("/", 1)[-1]]
+            if method == "GET" and path.startswith("/pages/"):
+                return {"id": path.rsplit("/", 1)[-1], "archived": False}
+            if path.endswith("/query"):
+                return {"results": []}
+            if method == "POST" and path == "/pages":
+                parent_id = payload["parent"]["data_source_id"]
+                page_id = page_ids[parent_id]
+                return {"id": page_id, "url": f"https://notion.so/{page_id}"}
+            if method == "PATCH" and path.startswith("/pages/"):
+                page_id = path.rsplit("/", 1)[-1]
+                return {"id": page_id, "url": f"https://notion.so/{page_id}"}
+            raise AssertionError(f"Unexpected request: {method} {path}")
+
+        return fake_request
 
     def test_requires_approved_note(self):
         with self.assertRaises(NotionSyncError):
             sync_note_to_notion(self.note_id, storage=self.storage)
 
-    def test_creates_note_and_records_sync_metadata(self):
+    def test_rich_text_chunks_use_notion_utf16_limit(self):
+        chunks = _rich_text("a" * 1999 + "😀" + "b")
+
+        self.assertEqual(len(chunks), 2)
+        self.assertLessEqual(
+            len(chunks[0]["text"]["content"].encode("utf-16-le")) // 2,
+            2000,
+        )
+
+    def test_missing_child_databases_records_partial_sync(self):
         self.storage.update_note_status(self.note_id, "approved")
-        requests = []
 
         def fake_request(method, path, payload=None, *, legacy):
-            requests.append((method, path, payload, legacy))
             if method == "GET":
-                return self._schema()
+                return self._schema(NOTE_REQUIRED_PROPERTIES)
             if path.endswith("/query"):
                 return {"results": []}
             if method == "POST" and path == "/pages":
-                return {
-                    "id": "notion-note-id",
-                    "url": "https://notion.so/notion-note-id",
-                }
+                return {"id": "notion-note-id", "url": "https://notion.so/note"}
             raise AssertionError(f"Unexpected request: {method} {path}")
 
         with (
             patch("notion_sync._request_json", side_effect=fake_request),
-            patch.dict("os.environ", {"NOTION_TASKS_DATA_SOURCE_ID": ""}),
+            patch.dict(
+                "os.environ",
+                {
+                    "NOTION_MEETINGS_NOTES_DATA_SOURCE_ID": "notes-data-source",
+                    "NOTION_TASKS_DATA_SOURCE_ID": "",
+                    "NOTION_LESSONS_DATA_SOURCE_ID": "",
+                    "NOTION_PROJECTS_DATA_SOURCE_ID": "",
+                },
+            ),
+        ):
+            result = sync_note_to_notion(self.note_id, storage=self.storage)
+
+        self.assertTrue(result["partial"])
+        self.assertFalse(result["success"])
+        note = self.storage.get_note(self.note_id)
+        self.assertEqual(note["notion_sync_status"], "partial")
+
+    def test_syncs_note_action_lesson_and_project_relations(self):
+        self.storage.update_note_status(self.note_id, "approved")
+        requests = []
+        with (
+            patch(
+                "notion_sync._request_json",
+                side_effect=self._full_sync_fake(requests),
+            ),
+            patch.dict("os.environ", self._environment()),
         ):
             result = sync_note_to_notion(self.note_id, storage=self.storage)
 
         self.assertTrue(result["success"])
-        self.assertEqual(result["note"]["operation"], "created")
-        self.assertFalse(result["tasks"]["configured"])
-        note = self.storage.get_note(self.note_id)
-        self.assertEqual(note["notion_sync_status"], "synced")
-        self.assertEqual(note["notion_page_id"], "notion-note-id")
+        self.assertFalse(result["partial"])
+        self.assertEqual(result["tasks"]["synced"], 1)
+        self.assertEqual(result["lessons"]["synced"], 1)
+        self.assertEqual(result["projects"]["synced"], 1)
 
-        create_payload = next(
-            payload
+        created = {
+            payload["parent"]["data_source_id"]: payload["properties"]
             for method, path, payload, _legacy in requests
             if method == "POST" and path == "/pages"
+        }
+        note_properties = created["notes-data-source"]
+        self.assertEqual(
+            note_properties["Meeting or Note"]["title"][0]["text"]["content"],
+            "General Note - 260703_123",
         )
-        properties = create_payload["properties"]
-        self.assertIn("Lesson one", properties["Lessons learned"]["rich_text"][0]["text"]["content"])
-        self.assertIn("Email recruiter", properties["Actions"]["rich_text"][0]["text"]["content"])
+        self.assertEqual(
+            note_properties["Record Type"]["select"]["name"], "Note"
+        )
+        self.assertEqual(
+            note_properties["Source Format"]["select"]["name"], "Audio"
+        )
+
+        task_properties = created["tasks-data-source"]
+        self.assertEqual(
+            task_properties["Meeting or Note"]["relation"],
+            [{"id": "notion-note-id"}],
+        )
+        self.assertEqual(
+            task_properties["Project"]["relation"],
+            [{"id": "notion-project-id"}],
+        )
+        self.assertEqual(task_properties["Status"]["select"]["name"], "Inbox")
+
+        lesson_properties = created["lessons-data-source"]
+        self.assertEqual(
+            lesson_properties["Meeting or Note"]["relation"],
+            [{"id": "notion-note-id"}],
+        )
+        self.assertEqual(lesson_properties["Project"]["relation"], [])
 
     def test_updates_previously_synced_note(self):
         self.storage.update_note_status(self.note_id, "approved")
@@ -111,75 +218,23 @@ class NotionSyncTests(unittest.TestCase):
             page_id="notion-note-id",
             page_url="https://notion.so/notion-note-id",
         )
-
-        def fake_request(method, path, payload=None, *, legacy):
-            if method == "GET":
-                return self._schema()
-            if method == "PATCH" and path == "/pages/notion-note-id":
-                return {
-                    "id": "notion-note-id",
-                    "url": "https://notion.so/notion-note-id",
-                }
-            raise AssertionError(f"Unexpected request: {method} {path}")
-
+        requests = []
         with (
-            patch("notion_sync._request_json", side_effect=fake_request),
-            patch.dict("os.environ", {"NOTION_TASKS_DATA_SOURCE_ID": ""}),
+            patch(
+                "notion_sync._request_json",
+                side_effect=self._full_sync_fake(requests),
+            ),
+            patch.dict("os.environ", self._environment()),
         ):
             result = sync_note_to_notion(self.note_id, storage=self.storage)
 
         self.assertEqual(result["note"]["operation"], "updated")
-
-    def test_syncs_action_fields_and_voice_note_relation(self):
-        self.storage.update_note_status(self.note_id, "approved")
-        requests = []
-
-        def fake_request(method, path, payload=None, *, legacy):
-            requests.append((method, path, payload, legacy))
-            if method == "GET" and path.endswith("/tasks-data-source"):
-                return {
-                    "properties": {
-                        name: {"type": property_type}
-                        for name, property_type in TASK_REQUIRED_PROPERTIES.items()
-                    }
-                }
-            if method == "GET":
-                return self._schema()
-            if path.endswith("/query"):
-                return {"results": []}
-            if method == "POST" and path == "/pages":
-                parent_id = payload["parent"]["data_source_id"]
-                if parent_id == "tasks-data-source":
-                    return {"id": "notion-task-id", "url": "https://notion.so/task"}
-                return {"id": "notion-note-id", "url": "https://notion.so/note"}
-            raise AssertionError(f"Unexpected request: {method} {path}")
-
-        with (
-            patch("notion_sync._request_json", side_effect=fake_request),
-            patch.dict(
-                "os.environ",
-                {"NOTION_TASKS_DATA_SOURCE_ID": "tasks-data-source"},
-            ),
-        ):
-            result = sync_note_to_notion(self.note_id, storage=self.storage)
-
-        self.assertTrue(result["tasks"]["configured"])
-        self.assertEqual(result["tasks"]["synced"], 1)
-        task_payload = next(
-            payload
-            for method, path, payload, _legacy in requests
-            if method == "POST"
-            and path == "/pages"
-            and payload["parent"]["data_source_id"] == "tasks-data-source"
+        self.assertTrue(
+            any(
+                method == "PATCH" and path == "/pages/notion-note-id"
+                for method, path, _payload, _legacy in requests
+            )
         )
-        properties = task_payload["properties"]
-        self.assertEqual(properties["Action"]["title"][0]["text"]["content"], "Email recruiter")
-        self.assertEqual(properties["Status"]["status"]["name"], "Inbox")
-        self.assertEqual(properties["Source"]["rich_text"][0]["text"]["content"], "Recording 123.wav")
-        self.assertEqual(properties["Confidence"]["number"], 0.9)
-        self.assertIn("start", properties["Recorded"]["date"])
-        self.assertEqual(properties["Voice Note"]["relation"], [{"id": "notion-note-id"}])
-        self.assertEqual(properties["Project Name"]["rich_text"][0]["text"]["content"], "Sample 6")
 
 
 if __name__ == "__main__":
