@@ -1,9 +1,34 @@
+## Obsidian export
+
+New Markdown filenames include a one- or two-word topic from the local AI analysis:
+`YYYY-MM-DD circle visuals - <unique ID>.md`. Labels are stored with the note in
+SQLite and sanitized for Windows filenames. If AI analysis is unavailable or
+omits the label, keywords from the summary or transcript are used (or `untitled`
+when there is no usable text). Structured Markdown output also includes the topic.
+Existing exported files are not automatically renamed. Restart running app and
+watcher processes after updating to load the new naming behavior.
+
+New processed notes are saved in SQLite and then automatically exported as Markdown,
+including unreviewed notes. Configure `directory` in `obsidian_export.json` (an absolute
+folder inside an existing Obsidian vault), or set `VOICE2NOTE_OBSIDIAN_DIR`.
+The local AI pipeline is unchanged. The Notes list shows export status and errors;
+use **Export to Obsidian** in note details to retry a failed export.
+
+Export is one-way and once per note: SQLite tracks the destination and export time.
+Reprocessing, app edits, approval changes, moving or deleting the Markdown file do
+not re-export a successfully exported note. Review status is a snapshot at export.
+Existing files are never overwritten; a conflicting filename is reported for manual
+resolution. Export failure leaves the SQLite note intact. The former Notion UI/API
+route is replaced; legacy Notion scripts remain available for historical use.
+
 # Voice2Note
 
-Voice2Note is a local-first voice-note processing application for Windows. It
-watches a Google Drive intake folder, transcribes audio locally, uses a local
-language model to extract summaries, lessons, and actions, and stores the
-results in SQLite.
+Voice2Note is a local-first information-intake and voice-note processing
+application for Windows. It accepts audio, documents, saved email, and public
+web pages through a Google Drive watched folder or the local browser interface.
+Audio is transcribed locally; text is extracted from other sources; and a local
+language model creates summaries, lessons, and actions. The results and the
+searchable intake catalog are stored in SQLite.
 
 The browser interface is available only on the local computer. The processing
 pipeline always writes to SQLite first. Approved notes can then be synced to
@@ -21,8 +46,10 @@ Notion explicitly from the local interface.
 | SQLite | Python standard-library driver | Local relational system of record |
 | FastAPI | 0.138.1 | Local JSON API |
 | Uvicorn | 0.49.0, bound to `127.0.0.1:8765` | Local ASGI web server |
-| Frontend | HTML, CSS, and JavaScript | Local Notes, Tasks, and Projects interface |
+| Frontend | HTML, CSS, and JavaScript | Local Intake, Notes, Tasks, and Projects interface |
 | FFmpeg | Project-local Windows binaries | Duration probing and long-audio splitting |
+| pypdf / python-docx | Project Python dependencies | PDF and Word text extraction |
+| Gmail API | Optional OAuth integration | Label- or inbox-query-based email intake |
 | DB Browser for SQLite | 3.13.1 | Optional database inspection tool |
 
 ### Transcription Runtime
@@ -115,15 +142,19 @@ Python:        C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe
 Web app:       http://127.0.0.1:8765
 Ollama API:    http://127.0.0.1:11434
 Database:      C:\Users\micha\DEV\voice2note\data\voice2note.db
-Audio intake:  G:\My Drive\Transcribeit
+Drive intake:  G:\My Drive\Transcribeit
+Stored intake: C:\Users\micha\DEV\voice2note\data\intake
 ```
 
 ## Daily Use
 
-Voice2Note has two long-running processes:
+Voice2Note normally has two long-running processes:
 
 1. The local web application.
 2. The Google Drive intake watcher.
+
+The Gmail watcher is a third, optional process. It is not needed when saved
+email, PDFs, and attachments are placed in the Drive intake folder manually.
 
 Open separate PowerShell windows for each process.
 
@@ -184,41 +215,43 @@ each window to stop its process.
 ## Processing Flow
 
 ```text
-Audio file
-  -> Google Drive intake
-  -> local inbox
-  -> audio quality and backup checks
-  -> duration check and optional one-hour splitting
-  -> Faster Whisper transcription
-  -> Ollama summary, lessons, and action extraction
+Google Drive folder | local Intake page | optional Gmail watcher
+  -> intake package and preserved source file
+  -> media: validate/split -> Faster Whisper transcription
+     document/email: local text extraction
+     public URL: validated download -> HTML/text extraction
+  -> optional Ollama summary, lessons, and action extraction
   -> structured Markdown note
-  -> SQLite
+  -> SQLite note + searchable intake index
   -> local web app
 ```
 
 After processing:
 
 ```text
-Original Drive file   -> G:\My Drive\Transcribeit\processed
-Failed Drive file     -> G:\My Drive\Transcribeit\failed
-Successful inbox file -> output\processed_inbox_audio
-Failed inbox file     -> output\failed_inbox_audio
-Audio backup          -> output\audio_backups
-Raw transcript        -> output\raw_transcripts
-Structured note       -> output\structured_notes
-Review state          -> output\review_queue
-Run state             -> output\state
-SQLite database       -> data\voice2note.db
+Successful Drive original -> G:\My Drive\Transcribeit\processed
+Failed Drive original     -> G:\My Drive\Transcribeit\failed
+Preserved intake source   -> data\intake\package_######
+Audio backup (media only) -> output\audio_backups
+Raw transcript (media)    -> output\raw_transcripts
+Structured note           -> output\structured_notes
+Review state (media)      -> output\review_queue
+Run and watcher state     -> output\state
+SQLite database           -> data\voice2note.db
 ```
 
 Supported intake formats:
 
 ```text
-.pdf  .docx  .txt  .md  .csv  .json  .html  .htm  .eml
+.pdf  .docx  .txt  .md  .csv  .json  .log  .rtf  .html  .htm  .eml
 .mp3  .wav   .m4a .mp4  .aac  .mov   .mpeg .mpg
 ```
 
-Files smaller than 32,000 bytes fail the current basic audio-quality check.
+The watcher and server-side intake processor accept the complete list above.
+The browser file picker currently advertises the common subset and may require
+selecting **All files** for `.log` or `.rtf`. Files smaller than 32,000 bytes
+fail the current basic audio-quality check; that size check applies only to
+media processing.
 
 ## Unified Intake
 
@@ -231,12 +264,28 @@ stored file; changing the display name does not rename or overwrite the source.
 The intake index searches package titles, categories, tags, source display
 names, and extracted document, email, transcript, and web-page text. Each
 successfully processed source links to the note generated from that source.
+The package detail also provides the preserved original for download. Package
+status is derived from its sources: `processing`, `complete`, `needs_review`,
+or `failed`.
 
 Saved `.eml` messages are processed as complete sources. Voice2Note indexes the
 message headers and body, then imports every supported attachment as another
 source in the same package.
 
-### Ad-hoc Gmail intake
+### Manual email intake without Gmail authorization
+
+Gmail integration is optional. For a no-integration workflow, save an email and
+place it in `G:\My Drive\Transcribeit` while the Drive watcher is running:
+
+- Prefer `.eml` when available. Voice2Note keeps the headers and body together
+  and imports supported attachments into the same intake package.
+- Alternatively, save the email as PDF and place the PDF plus each attachment
+  in the watched folder. Each top-level file is processed as its own intake
+  package, so related files can be found later through their names or content.
+- Successfully handled originals move to `Transcribeit\processed`; failures
+  move to `Transcribeit\failed`.
+
+### Optional Gmail intake
 
 Gmail collection is deliberately label-based. It does not process the entire
 mailbox. Apply the Gmail label `Voice2Note` only to messages that should enter
@@ -279,6 +328,14 @@ Gmail message IDs are stored as deduplication keys. Restarting the watcher or
 reapplying the intake label will not create another package for the same
 message. OAuth client files and tokens are excluded from Git.
 
+The Gmail watcher is independent of the app and Drive watcher. Start it only
+after authorization:
+
+```powershell
+Set-Location "C:\Users\micha\DEV\voice2note"
+.\start_gmail_watcher.ps1
+```
+
 The Google Drive watcher now accepts the unified format list above. It assigns
 the `drive-intake` tag and `Drive intake` category automatically.
 
@@ -292,12 +349,27 @@ Important limits and review cases:
 
 - Local web uploads are limited to 500 MB per file.
 - Web captures are limited to public HTTP(S) addresses and 20 MB.
+- Web capture rejects private, loopback, and other non-public resolved IP
+  addresses and uses a 20-second request timeout.
 - Password-protected or image-only PDFs require manual review; OCR is not yet
   included.
 - Unsupported email attachments remain represented by the original `.eml`, but
   are not extracted as separate sources.
 - Failed sources remain visible with their error instead of being silently
   discarded.
+
+### Intake API
+
+FastAPI exposes the following local endpoints for the intake interface:
+
+- `GET /api/intake` lists or searches packages (1-500 results).
+- `POST /api/intake` creates and immediately processes a mixed file/link package.
+- `GET /api/intake/packages/{id}` returns a package and all its sources.
+- `PATCH /api/intake/packages/{id}` edits its title, category, description, and tags.
+- `PATCH /api/intake/sources/{id}` changes a source display name.
+- `GET /api/intake/sources/{id}/download` downloads a preserved local source.
+
+Interactive API documentation is available at `http://127.0.0.1:8765/api/docs`.
 
 ## Local AI Operations
 
@@ -346,6 +418,14 @@ Tables:
 - `lessons` stores extracted lessons in display order.
 - `tasks` stores extracted actions, confidence, status, and project assignment.
 - `projects` stores local project names and active state.
+- `intake_packages` stores package organization, source channel, and aggregate status.
+- `intake_sources` stores preserved-source metadata, extraction status and text,
+  optional external deduplication IDs, and the generated note ID.
+- `tags` stores normalized, case-insensitive intake tags.
+- `intake_package_tags` provides the package-to-tag relationship.
+- `intake_search` is an FTS5 index over package/source metadata and extracted
+  content when the local SQLite build supports FTS5. Search falls back to
+  `LIKE` queries when it does not.
 
 Relationships:
 
@@ -356,7 +436,20 @@ notes.id
 
 projects.id
   `-- tasks.project_id
+
+intake_packages.id
+  |-- intake_sources.package_id
+  `-- intake_package_tags.package_id
+
+tags.id
+  `-- intake_package_tags.tag_id
 ```
+
+`intake_sources.note_id` records the note created for a source but is not
+declared as a foreign key, so intake history remains readable independently of
+later note maintenance. Source files are checksummed with SHA-256. Gmail
+message IDs and attachment IDs provide deduplication keys for the optional
+collector.
 
 Reprocessing the same `source_id` updates the existing note and replaces its
 extracted lessons and tasks instead of creating duplicate children.
@@ -411,7 +504,8 @@ creates or updates one row in `Voice Notes - Inbox` with:
 - `Tags`
 
 Actions are written as separate checklist-style lines in the note's `Actions`
-property. Lessons are written as separate bullet lines in `Lessons learned`.
+property, excluding locally dismissed actions. Lessons are written as separate
+bullet lines in `Lessons learned`.
 
 The local database records the Notion page ID, URL, sync status, timestamp, and
 error text. Repeated syncs update the same page. If local page metadata is
@@ -465,12 +559,25 @@ NOTION_STATUS_NAME=New
 
 The Notion API token remains in the local `.env` file and must not be committed.
 
+Optional Gmail settings:
+
+```dotenv
+GMAIL_INTAKE_QUERY=label:Voice2Note -label:Voice2Note/Processed
+GMAIL_PROCESSED_LABEL=Voice2Note/Processed
+GMAIL_POLL_SECONDS=60
+```
+
+The poll interval has a 15-second minimum. Gmail OAuth credentials belong in
+`gmail_credentials.json`; the generated refresh token is stored at
+`data\gmail\token.json`. Both locations are ignored by Git.
+
 The Google Drive intake path and local storage paths are defined in
 `config.py`.
 
 ## Manual Processing
 
-Place supported audio files in:
+The legacy one-pass command is for audio only. Place `.mp3`, `.wav`, `.m4a`,
+`.mp4`, or `.aac` files in:
 
 ```text
 C:\Users\micha\DEV\voice2note\inbox_audio
@@ -483,7 +590,9 @@ Set-Location "C:\Users\micha\DEV\voice2note"
 & "C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe" ".\main.py"
 ```
 
-The command exits when the inbox is empty.
+The command exits when the inbox is empty. For documents, saved email, URLs,
+and the full media-format list, use the Drive watcher or the browser Intake
+page instead.
 
 ## Installation and Environment Checks
 
@@ -511,6 +620,10 @@ Run the automated tests:
 ```powershell
 & "C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe" -m unittest discover -s tests -v
 ```
+
+The suite covers local-AI parsing, note/task persistence and editing, intake
+packages and search metadata, document/email extraction, Gmail deduplication,
+and Notion note/action synchronization.
 
 ## Process Checks
 
@@ -580,6 +693,11 @@ Check that local `ffmpeg.exe` and `ffprobe.exe` exist under
 - `app.py` exposes the local FastAPI application and JSON API.
 - `web/` contains the local browser interface.
 - `storage.py` owns the SQLite schema and repository operations.
+- `intake_storage.py` owns intake packages, sources, tags, and search indexing.
+- `intake_processor.py` preserves uploads and extracts/processes files, saved
+  email, attachments, and public web pages.
+- `gmail_intake.py` implements optional OAuth authorization, Gmail queries,
+  deduplication, and processed-label handling.
 - `pipeline.py` orchestrates transcription, enrichment, and local persistence.
 - `notion_sync.py` performs explicit, idempotent Notion synchronization.
 - `local_ai.py` calls Ollama and validates structured extraction.
@@ -592,19 +710,24 @@ Check that local `ffmpeg.exe` and `ffprobe.exe` exist under
 - `config.py` defines paths and loads `.env`.
 - `start_app.ps1` starts the local web application.
 - `start_watcher.ps1` starts the intake watcher.
-- `tests/` contains local-AI and SQLite tests.
-
+- `authorize_gmail.ps1` performs the optional interactive Gmail OAuth setup.
+- `start_gmail_watcher.ps1` starts the optional Gmail polling process.
+- `tests/` contains local-AI, SQLite, intake, Gmail, editing, and Notion-sync tests.
 - `integrations.py` provides the shared Notion HTTP client.
 
-Launch
-The quickest current method is two PowerShell commands:
-cd C:\Users\micha\DEV\voice2note
-.\start_app.ps1
+## August 2026 Update Summary
 
-Then in a second PowerShell window:
-cd C:\Users\micha\DEV\voice2note
-.\start_watcher.ps1
+The August 7 unified-intake release added:
 
-Open the interface at:
-http://127.0.0.1:8765
-A combined one-click launcher would be faster long-term: it could start Ollama, the interface, and watcher in the background, then open the browser automatically.
+- Mixed file and public-link intake packages with editable organization,
+  preserved originals, extraction status, generated-note links, and search.
+- Document, saved-email, attachment, and web-page text extraction alongside the
+  existing local audio pipeline.
+- Google Drive watcher support for all unified formats.
+- Optional narrow-query Gmail collection with OAuth, processed labels,
+  subject directives, attachment import, and message-level deduplication.
+- In-app editing of note summaries, transcripts, lessons, and actions. Removed
+  actions become `dismissed`; new manual actions receive confidence `1.0`.
+- Task-table note summaries, associated-note links, and inline task-title editing.
+- Updated Notion action rows using `Action`, `Status`, `Source`, `Confidence`,
+  `Recorded`, `Voice Note`, and `Project Name`.

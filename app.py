@@ -17,7 +17,7 @@ from intake_processor import (
     save_upload,
 )
 from intake_storage import IntakeStorage
-from notion_sync import NotionSyncError, sync_note_to_notion
+from obsidian_export import export_note
 from storage import Voice2NoteStorage
 
 
@@ -86,12 +86,14 @@ def update_note_content(note_id: int, payload: dict[str, Any] = Body(...)) -> di
     return {"success": True}
 
 
-@app.post("/api/notes/{note_id}/sync-notion")
-def sync_note(note_id: int) -> dict[str, Any]:
-    try:
-        return sync_note_to_notion(note_id, storage=storage)
-    except NotionSyncError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+@app.post("/api/notes/{note_id}/export-obsidian")
+def export_note_to_obsidian(note_id: int) -> dict[str, Any]:
+    if storage.get_note(note_id) is None:
+        raise HTTPException(status_code=404, detail="Note not found.")
+    result = export_note(storage, note_id)
+    if not result["success"]:
+        raise HTTPException(status_code=400, detail=result["error"])
+    return result
 
 
 @app.get("/api/tasks")

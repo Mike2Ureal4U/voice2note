@@ -8,6 +8,7 @@ from typing import Optional
 
 from config import STRUCTURED_NOTES_DIR
 from models import NoteEnrichment, NoteType, StreamType
+from note_naming import topic_label
 
 
 def cleanup_transcript(raw_text: str) -> str:
@@ -87,8 +88,9 @@ def structure_note(
     return "".join(sections)
 
 
-def save_structured_note(audio_path: Path, structured_text: str) -> Path:
-    path = STRUCTURED_NOTES_DIR / f"{audio_path.stem}_structured.md"
+def save_structured_note(audio_path: Path, structured_text: str, *, label: str = '', content: str = '') -> Path:
+    topic = topic_label(label, content or structured_text)
+    path = STRUCTURED_NOTES_DIR / f"{audio_path.stem} - {topic}_structured.md"
     path.write_text(structured_text, encoding="utf-8")
     return path
 

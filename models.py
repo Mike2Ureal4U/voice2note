@@ -34,6 +34,7 @@ class NoteEnrichment:
     actions: list[ActionItem] = field(default_factory=list)
     provider: str = ""
     model: str = ""
+    topic_label: str = ""
 
 
 @dataclass

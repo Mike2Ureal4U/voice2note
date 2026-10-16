@@ -273,6 +273,43 @@ class IntakeStorage:
             )
             self._reindex_source(connection, source_id)
 
+    def replace_source_artifact(
+        self,
+        source_id: int,
+        *,
+        stored_path: Path,
+        original_name: str,
+        display_name: str,
+        mime_type: str,
+        checksum: str,
+        byte_size: int,
+        source_url: Optional[str] = None,
+    ) -> None:
+        """Point an intake source at a derived file while retaining its source row."""
+        now = _timestamp()
+        with self.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE intake_sources
+                SET stored_path = ?, original_name = ?, display_name = ?, mime_type = ?,
+                    checksum = ?, byte_size = ?, source_url = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    str(stored_path),
+                    original_name,
+                    display_name,
+                    mime_type,
+                    checksum,
+                    byte_size,
+                    source_url,
+                    now,
+                    source_id,
+                ),
+            )
+            if not cursor.rowcount:
+                raise ValueError("Intake source not found.")
+
     @staticmethod
     def _reindex_source(connection: sqlite3.Connection, source_id: int) -> None:
         try:

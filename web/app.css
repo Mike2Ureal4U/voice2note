@@ -265,7 +265,7 @@ table {
   width: 7.5%;
 }
 
-.notes-col-notion {
+.notes-col-obsidian {
   width: 9%;
 }
 
@@ -500,7 +500,7 @@ dialog::backdrop {
   border-bottom: 1px solid #e5e8e3;
 }
 
-.notion-status-row {
+.obsidian-status-row {
   display: flex;
   align-items: center;
   gap: 9px;
