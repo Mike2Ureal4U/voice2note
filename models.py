@@ -25,6 +25,9 @@ class ActionItem:
     title: str
     project: Optional[str] = None
     confidence: float = 0.0
+    category: str = "action"
+    owner: str = ""
+    evidence: str = ""
 
 
 @dataclass
@@ -35,6 +38,7 @@ class NoteEnrichment:
     provider: str = ""
     model: str = ""
     topic_label: str = ""
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass

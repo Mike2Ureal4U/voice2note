@@ -34,10 +34,19 @@ def render_note(note: dict, key: str) -> str:
     lines = ['---', frontmatter, '---', '', '# ' + note['source_filename'].replace('\n', ' '), '',
              '## Summary', '', note['summary'] or '(No summary generated.)', '', '## Lessons Learned', '']
     lines += ['- ' + item['text'] for item in note['lessons']] or ['(None extracted.)']
-    lines += ['', '## Actions', '']
-    lines += [f"- [{'x' if item['status'] == 'done' else ' '}] {item['title']}" +
-              (f" — {item['project_name']}" if item.get('project_name') else '')
-              for item in note['tasks'] if item['status'] != 'dismissed'] or ['(None extracted.)']
+    for category, heading in [('action', 'Actions'), ('waiting_on', 'Waiting on'), ('suggested', 'Suggested follow-ups')]:
+        lines += ['', '## ' + heading, '']
+        if category == 'suggested':
+            lines += ['Optional ideas, not agreed commitments or deadlines.', '']
+        items = [item for item in note['tasks'] if item['status'] != 'dismissed' and item.get('category', 'action') == category]
+        for item in items:
+            lines += [f"- [{'x' if item['status'] == 'done' else ' '}] {item['title']}" +
+                      (f" — {item['project_name']}" if item.get('project_name') else '') +
+                      (f" · Owner: {item['owner']}" if item.get('owner') else '')]
+            if item.get('evidence'):
+                lines += ['  - Evidence: ' + item['evidence'].replace('\n', ' ')]
+        if not items:
+            lines += ['(None extracted.)']
     lines += ['', '## Transcript', '', note['cleaned_transcript']]
     if note['issues']:
         lines += ['', '## Processing Notes', ''] + ['- ' + issue for issue in note['issues']]
@@ -45,7 +54,7 @@ def render_note(note: dict, key: str) -> str:
     return '\n'.join(lines)
 
 
-def export_note(storage, note_id: int) -> dict:
+def _export_note(storage, note_id: int) -> dict:
     note = storage.get_note(note_id)
     if note is None:
         return {'success': False, 'status': 'failed', 'error': 'Note not found.'}
@@ -90,3 +99,10 @@ def export_note(storage, note_id: int) -> dict:
     finally:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
+
+
+def export_note(storage, note_id: int) -> dict:
+    result = _export_note(storage, note_id)
+    from obsidian_dashboard import refresh_dashboard
+    result['dashboard'] = refresh_dashboard(storage)
+    return result

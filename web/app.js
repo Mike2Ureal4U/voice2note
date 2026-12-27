@@ -30,7 +30,8 @@ async function api(path, options = {}) {
 }
 
 async function apiForm(path, formData) {
-  const response = await fetch(path, { method: "POST", body: formData });
+  const headers = formData.get("photo_mode") === "describe" ? { "X-Describe-Images": "true" } : {};
+  const response = await fetch(path, { method: "POST", headers, body: formData });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     throw new Error(payload.detail || `Request failed: ${response.status}`);
@@ -122,7 +123,7 @@ function renderTasks() {
     <tr>
       <td>
         <div class="task-title-display">
-          <strong>${escapeHtml(task.title)}</strong>
+          <strong>${escapeHtml(task.title)}</strong><span class="pill">${escapeHtml(({action:"Action",waiting_on:"Waiting on",suggested:"Suggested follow-up"})[task.category] || "Action")}</span>
           <div class="muted">${formatDate(task.created_at)}</div>
         </div>
         <form class="task-edit-form" data-task-id="${task.id}" hidden>
@@ -262,11 +263,11 @@ async function openNote(noteId) {
     ? `<ul class="detail-list">${note.lessons.map((lesson) => `<li>${escapeHtml(lesson.text)}</li>`).join("")}</ul>`
     : '<p class="muted">No lessons extracted.</p>';
   const activeTasks = note.tasks.filter((task) => task.status !== "dismissed");
-  const tasks = activeTasks.length
-    ? `<ul class="detail-list">${activeTasks.map((task) => `
-        <li>${escapeHtml(task.title)}${task.project_name ? ` (${escapeHtml(task.project_name)})` : ""}</li>
-      `).join("")}</ul>`
-    : '<p class="muted">No tasks extracted.</p>';
+  const tasks = [["action", "Actions"], ["waiting_on", "Waiting on"], ["suggested", "Suggested follow-ups"]].map(([category, heading]) => {
+    const items = activeTasks.filter(task => (task.category || "action") === category);
+    return `<h4>${heading}</h4>${category === "suggested" ? '<p class="muted">Optional ideas, not agreed commitments.</p>' : ''}` +
+      (items.length ? `<ul class="detail-list">${items.map(task => `<li>${escapeHtml(task.title)}${task.owner ? ` — ${escapeHtml(task.owner)}` : ''}${task.evidence ? `<p class="muted">Evidence: ${escapeHtml(task.evidence)}</p>` : ''}</li>`).join("")}</ul>` : '<p class="muted">None extracted.</p>');
+  }).join("");
 
   document.querySelector("#dialog-content").innerHTML = `
     <div class="detail-actions detail-actions-top">
@@ -289,7 +290,7 @@ async function openNote(noteId) {
       ${lessons}
     </section>
     <section class="detail-section">
-      <h3>Actions</h3>
+      <h3>Follow-ups</h3>
       ${tasks}
     </section>
     <section class="detail-section">

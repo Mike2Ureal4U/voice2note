@@ -130,6 +130,9 @@ MIGRATION_COLUMNS = {
         "notion_sync_error": "TEXT",
     },
     "tasks": {
+        "category": "TEXT NOT NULL DEFAULT 'action'",
+        "owner": "TEXT NOT NULL DEFAULT ''",
+        "evidence": "TEXT NOT NULL DEFAULT ''",
         "notion_page_id": "TEXT",
         "notion_page_url": "TEXT",
         "notion_sync_status": "TEXT NOT NULL DEFAULT 'not_synced'",
@@ -263,7 +266,7 @@ class Voice2NoteStorage:
                     transcript.enrichment.summary,
                     topic_label(transcript.enrichment.topic_label,
                                 transcript.enrichment.summary or transcript.cleaned_text),
-                    json.dumps(decision.issues),
+                    json.dumps(decision.issues + transcript.enrichment.warnings),
                     now,
                     now,
                 ),
@@ -291,9 +294,9 @@ class Voice2NoteStorage:
                 cursor = connection.execute(
                     """
                     INSERT INTO tasks (
-                        note_id, project_id, title, confidence, status, created_at, updated_at
+                        note_id, project_id, title, confidence, status, created_at, updated_at, category, owner, evidence
                     )
-                    VALUES (?, ?, ?, ?, 'inbox', ?, ?)
+                    VALUES (?, ?, ?, ?, 'inbox', ?, ?, ?, ?, ?)
                     """,
                     (
                         note_id,
@@ -302,6 +305,9 @@ class Voice2NoteStorage:
                         action.confidence,
                         now,
                         now,
+                        action.category,
+                        action.owner,
+                        action.evidence,
                     ),
                 )
                 task_ids.append(int(cursor.lastrowid))

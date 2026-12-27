@@ -8,3 +8,12 @@ python-multipart>=0.0.20,<1
 pypdf>=6,<7
 truststore>=0.10,<1
 uvicorn[standard]>=0.34,<1
+pillow==13.0.0
+pillow_heif==1.9.0
+winrt-runtime==4.2.1
+winrt-Windows.Foundation==4!10.0.28000.3231
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231
+winrt-Windows.Globalization==4!10.0.28000.3231
+winrt-Windows.Graphics.Imaging==4!10.0.28000.3231
+winrt-Windows.Media.Ocr==4!10.0.28000.3231
+winrt-Windows.Storage.Streams==4!10.0.28000.3231

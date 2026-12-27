@@ -1,48 +1,45 @@
-## Obsidian export
-
-New Markdown filenames include a one- or two-word topic from the local AI analysis:
-`YYYY-MM-DD circle visuals - <unique ID>.md`. Labels are stored with the note in
-SQLite and sanitized for Windows filenames. If AI analysis is unavailable or
-omits the label, keywords from the summary or transcript are used (or `untitled`
-when there is no usable text). Structured Markdown output also includes the topic.
-Existing exported files are not automatically renamed. Restart running app and
-watcher processes after updating to load the new naming behavior.
-
-New processed notes are saved in SQLite and then automatically exported as Markdown,
-including unreviewed notes. Configure `directory` in `obsidian_export.json` (an absolute
-folder inside an existing Obsidian vault), or set `VOICE2NOTE_OBSIDIAN_DIR`.
-The local AI pipeline is unchanged. The Notes list shows export status and errors;
-use **Export to Obsidian** in note details to retry a failed export.
-
-Export is one-way and once per note: SQLite tracks the destination and export time.
-Reprocessing, app edits, approval changes, moving or deleting the Markdown file do
-not re-export a successfully exported note. Review status is a snapshot at export.
-Existing files are never overwritten; a conflicting filename is reported for manual
-resolution. Export failure leaves the SQLite note intact. The former Notion UI/API
-route is replaced; legacy Notion scripts remain available for historical use.
-
 # Voice2Note
 
+[Operating procedure](SOP_Voice2Note_Database_Update_2026-07-09.md) | [Architecture and data flow](Voice2Note_Data_Flow_Diagram.md) | [Open the app](http://127.0.0.1:8765)
+
+Updated 27 December 2026. Use the procedure for daily operations and recovery.
+The November audit at the end of this file describes a previous version.
+
+
 Voice2Note is a local-first information-intake and voice-note processing
-application for Windows. It accepts audio, documents, saved email, and public
+application for Windows. It accepts audio, images, documents, saved email, and public
 web pages through a Google Drive watched folder or the local browser interface.
 Audio is transcribed locally; text is extracted from other sources; and a local
 language model creates summaries, lessons, and actions. The results and the
 searchable intake catalog are stored in SQLite.
 
 The browser interface is available only on the local computer. The processing
-pipeline always writes to SQLite first. Approved notes can then be synced to
-Notion explicitly from the local interface.
+pipeline saves notes to SQLite and attempts a one-time Markdown export to
+Obsidian when configured. The current interface has no Notion sync action.
+
+## Project environment
+
+Open this folder in VS Code. Run `./setup.ps1` once (Python 3.13 recommended).
+The launchers use the project `.venv` automatically. `requirements.txt` lists
+direct dependencies; `requirements-lock.txt` pins the environment used by setup.
+Setup installs Python packages; it does not install Ollama, its models, FFmpeg,
+Google Drive for desktop, or an Obsidian vault. Those must be available separately.
+Restart processes after code or configuration changes.
 
 ## Current Stack
 
+![Voice2Note stack from intake to SQLite, review and export](Voice2Note_Stack.png)
+
 | Component | Version / configuration | Role |
 | --- | --- | --- |
-| Python | 3.13.9, 64-bit | Pipeline, watcher, API, and storage runtime |
+| Python | 3.13.17, 64-bit (verified November 1, 2026) | Pipeline, watcher, API, and storage runtime |
 | Faster Whisper | 1.2.1, `base`, CPU `int8` | Local speech-to-text transcription |
 | CTranslate2 | 4.7.1 | Optimized inference engine used by Faster Whisper |
-| Ollama | 0.30.11, local API on port `11434` | Local language-model runtime |
-| Qwen2.5 | `qwen2.5:3b`, Q4_K_M, 1.9 GB | Summary, lesson, and action extraction |
+| Ollama | Local API on port `11434` | Local language-model runtime |
+| Qwen2.5 | `qwen2.5:3b` (configured default) | Summary, lesson, and action extraction |
+| Gemma 3 | `gemma3:4b` in local Ollama | Optional scene descriptions on direct image uploads |
+| Windows OCR | WinRT, Pillow 13.0.0 and pillow-heif 1.9.0 | Image decoding, orientation and visible text |
+| Obsidian | Existing local vault | One-time note exports and a refreshed actions dashboard |
 | SQLite | Python standard-library driver | Local relational system of record |
 | FastAPI | 0.138.1 | Local JSON API |
 | Uvicorn | 0.49.0, bound to `127.0.0.1:8765` | Local ASGI web server |
@@ -50,7 +47,7 @@ Notion explicitly from the local interface.
 | FFmpeg | Project-local Windows binaries | Duration probing and long-audio splitting |
 | pypdf / python-docx | Project Python dependencies | PDF and Word text extraction |
 | Gmail API | Optional OAuth integration | Label- or inbox-query-based email intake |
-| DB Browser for SQLite | 3.13.1 | Optional database inspection tool |
+| DB Browser for SQLite | Optional separate installation | Optional database inspection tool |
 
 ### Transcription Runtime
 
@@ -70,57 +67,18 @@ the cost of a small amount of numerical precision. Audio decoding is handled by
 PyAV, while the project-local FFmpeg tools are used for duration checks and
 splitting recordings longer than one hour.
 
-### Ollama and Qwen2.5
+### Ollama models
 
-Ollama is the local model server. It loads model files, manages inference, and
-exposes an HTTP API on the loopback interface:
+`OLLAMA_MODEL` selects Qwen2.5 for text analysis. When enabled, the app
+splits long text into bounded UTF-8 chunks and requests a 32,768-token context.
+It merges summaries, lessons and follow-ups. Review the evidence and owner
+for each commitment. An AI error may leave a saved note with processing issues.
 
-```text
-Runtime:        Ollama 0.30.11
-API:            http://127.0.0.1:11434
-Chat endpoint:  /api/chat
-Network scope:  local computer only
-```
-
-The installed language model is the instruction-tuned Qwen2.5 3B model:
-
-```text
-Model tag:              qwen2.5:3b
-Parameters:             3.09 billion
-Non-embedding params:   2.77 billion
-Transformer layers:     36
-Attention heads:        16 query / 2 key-value
-Ollama quantization:    Q4_K_M
-Installed size:         approximately 1.9 GB
-Context window:         32,768 tokens
-Maximum model output:   up to 8,192 tokens
-Input type:             text
-```
-
-Q4_K_M quantization stores model weights at roughly four-bit precision with
-additional accuracy-preserving treatment for important tensors. This makes the
-3B model practical for routine local inference while retaining enough quality
-for structured extraction.
-
-Voice2Note sends only the cleaned transcript and extraction instructions to
-Ollama. The request uses:
-
-```text
-Temperature:      0
-Streaming:        disabled
-Response format:  enforced JSON schema
-Required fields:  summary, lessons_learned, actions
-```
-
-The application validates the returned JSON and normalizes action titles,
-projects, and confidence values before writing to SQLite. Qwen does not process
-the audio directly; it operates on the transcript produced by Faster Whisper.
-
-Technical references:
-
-- [Faster Whisper](https://github.com/SYSTRAN/faster-whisper)
-- [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
-- [Qwen2.5-3B-Instruct model card](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct)
+`OLLAMA_VISION_MODEL` selects Gemma 3 for optional image descriptions.
+The photo setting is independent of `VOICE2NOTE_LOCAL_AI_ENABLED`. Windows
+OCR runs even when both model features are off. Image requests use a local
+loopback server and check for vision support before sending a preview.
+Keep `OLLAMA_BASE_URL` local for text analysis too.
 
 ### Application and Storage
 
@@ -138,7 +96,7 @@ cloud service.
 
 ```text
 Project:       C:\Users\micha\DEV\voice2note
-Python:        C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe
+Python:        C:\Users\micha\DEV\voice2note\.venv\Scripts\python.exe
 Web app:       http://127.0.0.1:8765
 Ollama API:    http://127.0.0.1:11434
 Database:      C:\Users\micha\DEV\voice2note\data\voice2note.db
@@ -162,7 +120,7 @@ Always launch through the PowerShell scripts below, even when you are already in
 the correct project folder. The scripts explicitly use:
 
 ```text
-C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe
+C:\Users\micha\DEV\voice2note\.venv\Scripts\python.exe
 ```
 
 Do not start the app or watcher with bare commands such as `python app.py` or
@@ -193,10 +151,14 @@ The app contains:
 
 Open a note and select **Edit note** to revise its summary or transcript, add or
 remove lessons, and add, remove, rename, reassign, or change the status of its
-actions. Saving is atomic. Removed actions are marked `dismissed` so a later
-Notion sync can propagate their status instead of leaving an active orphan task.
+actions. Saving is atomic. Removed actions are marked `dismissed`. Changes remain in
+SQLite and do not update an already exported Obsidian note. The separate actions dashboard refreshes after edits.
 
 ### Start the watcher
+
+Check the [startup procedure](SOP_Voice2Note_Database_Update_2026-07-09.md)
+first. Windows may already have started the watcher at sign-in. Compare command
+lines and parent process IDs before launching another instance.
 
 ```powershell
 Set-Location "C:\Users\micha\DEV\voice2note"
@@ -216,14 +178,15 @@ each window to stop its process.
 
 ```text
 Google Drive folder | local Intake page | optional Gmail watcher
-  -> intake package and preserved source file
+  -> intake package and source records
   -> media: validate/split -> Faster Whisper transcription
+     picture: Windows OCR plus optional local Gemma description on direct upload
      document/email: local text extraction
      public URL: validated download -> HTML/text extraction
   -> optional Ollama summary, lessons, and action extraction
   -> structured Markdown note
   -> SQLite note + searchable intake index
-  -> local web app
+  -> local web app + one-time Obsidian export (when configured)
 ```
 
 After processing:
@@ -245,6 +208,7 @@ Supported intake formats:
 ```text
 .pdf  .docx  .txt  .md  .csv  .json  .log  .rtf  .html  .htm  .eml
 .mp3  .wav   .m4a .mp4  .aac  .mov   .mpeg .mpg
+.jpg  .jpeg  .jpe .jfif .png  .apng  .webp .gif .bmp .tif .tiff .heic .heif .avif
 ```
 
 The watcher and server-side intake processor accept the complete list above.
@@ -253,13 +217,42 @@ selecting **All files** for `.log` or `.rtf`. Files smaller than 32,000 bytes
 fail the current basic audio-quality check; that size check applies only to
 media processing.
 
+## Photos and screenshots
+
+In **Intake**, choose one or more pictures under **Files and photos** and
+select **Process intake**. The watched folder and supported email attachments
+use the same local Windows OCR engine. The app keeps the original and uses
+recognized text for search, notes and optional AI summaries. Review the text
+for mistakes, especially handwriting and small print. With local OCR alone, pictures without
+readable text are flagged for review.
+
+For scene descriptions, choose **Read text and describe photos locally with
+Ollama** under **Photo processing**. Run `ollama pull gemma3:4b` once on a
+new installation. To use another installed vision model, set
+`OLLAMA_VISION_MODEL` in `.env` and restart Voice2Note. The text model
+(`OLLAMA_MODEL`) continues to handle note enrichment.
+
+Voice2Note passes a JPEG preview of the first frame or page of each direct
+image upload to the local Ollama server. The description becomes searchable
+even when the picture has no text. If Ollama fails, any readable text is
+saved with a warning. Watched folders and email attachments use OCR alone.
+
+Multi-page TIFF scans are read in order. Animated images use the first frame.
+The limits are 64 megapixels per image, 50 pages and 160 megapixels total.
+If OCR is unavailable, run `.\setup.ps1`, check Windows language settings
+for OCR support and restart the app and watcher.
+
 ## Unified Intake
 
 Open **Intake** in the local web app to create a package containing any mixture
 of supported files and public web links. A package has an editable title,
 category, description, and comma-separated tags. Each source also has an
-editable display name. Voice2Note always preserves the original filename and
-stored file; changing the display name does not rename or overwrite the source.
+editable display name. Ordinary file intake preserves the original filename and stored copy; changing
+the display name does not rename the source. A `.txt` containing only one
+HTTP(S) URL is a special case: the app fetches it and changes the indexed source
+and download to a generated `.md` capture. The copied `.txt` stays on disk.
+Direct URL intake stores captured text locally but does not populate the
+source download path in the current implementation.
 
 The intake index searches package titles, categories, tags, source display
 names, and extracted document, email, transcript, and web-page text. Each
@@ -287,11 +280,10 @@ place it in `G:\My Drive\Transcribeit` while the Drive watcher is running:
 
 ### Optional Gmail intake
 
-Gmail collection is deliberately label-based. It does not process the entire
-mailbox. Apply the Gmail label `Voice2Note` only to messages that should enter
-the system. After Voice2Note has preserved and processed a message, it adds
-`Voice2Note/Processed`. A failed message is not marked processed, so it remains
-retryable.
+The default Gmail query selects messages labeled `Voice2Note` and excludes
+`Voice2Note/Processed`. The collector also marks previously seen message IDs
+as processed. An individual source can fail even if the label is applied.
+Check every source in **Intake** before treating the message as complete.
 
 One-time Gmail setup:
 
@@ -347,12 +339,15 @@ data\intake\package_######
 
 Important limits and review cases:
 
-- Local web uploads are limited to 500 MB per file.
-- Web captures are limited to public HTTP(S) addresses and 20 MB.
-- Web capture rejects private, loopback, and other non-public resolved IP
-  addresses and uses a 20-second request timeout.
-- Password-protected or image-only PDFs require manual review; OCR is not yet
-  included.
+- Stored file uploads (including Drive intake) are limited to 500 MiB per file.
+- Web captures are limited to public HTTP(S) addresses and 20 MiB.
+- Web capture validates the initial hostname against non-public IP addresses
+  and uses a 20-second request timeout. Redirect targets are not revalidated;
+  this protection needs hardening before broader deployment. Web capture
+  extracts fetched HTML/text, does not execute JavaScript, and does not
+  transcribe video from a YouTube link or saved HTML page.
+- For image-only PDFs, export the pages as images to use OCR.
+  Password-protected PDFs still require manual review.
 - Unsupported email attachments remain represented by the original `.eml`, but
   are not extracted as separate sources.
 - Failed sources remain visible with their error instead of being silently
@@ -364,6 +359,7 @@ FastAPI exposes the following local endpoints for the intake interface:
 
 - `GET /api/intake` lists or searches packages (1-500 results).
 - `POST /api/intake` creates and immediately processes a mixed file/link package.
+  Set `X-Describe-Images: true` for local vision on direct image uploads.
 - `GET /api/intake/packages/{id}` returns a package and all its sources.
 - `PATCH /api/intake/packages/{id}` edits its title, category, description, and tags.
 - `PATCH /api/intake/sources/{id}` changes a source display name.
@@ -373,17 +369,21 @@ Interactive API documentation is available at `http://127.0.0.1:8765/api/docs`.
 
 ## Local AI Operations
 
-The validated enrichment contract has this shape:
+Example of the merged enrichment fields used when saving a note
 
 ```json
 {
+  "topic_label": "project planning",
   "summary": "Short factual summary",
   "lessons_learned": [
     "A durable insight supported by the transcript"
   ],
   "actions": [
     {
-      "title": "Complete the next step",
+      "title": "Send the revised plan",
+      "category": "action",
+      "owner": "Note author",
+      "evidence": "I will send the revised plan.",
       "project": "Project name or null",
       "confidence": 0.9
     }
@@ -398,10 +398,11 @@ Confirm that Ollama and the model are available:
 & "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" list
 ```
 
-The model list should include:
+For both AI features, install these models with `ollama pull`
 
 ```text
 qwen2.5:3b
+gemma3:4b
 ```
 
 ## SQLite Storage
@@ -456,7 +457,7 @@ extracted lessons and tasks instead of creating duplicate children.
 
 ### Inspect the database
 
-DB Browser for SQLite is installed at:
+If DB Browser for SQLite is installed in its standard location, launch:
 
 ```text
 C:\Program Files\DB Browser for SQLite\DB Browser for SQLite.exe
@@ -483,52 +484,40 @@ WHERE m.type = 'table';
 
 Avoid manually editing rows while a recording is actively being processed.
 
-## Notion Collaboration Sync
+## Obsidian export
 
-SQLite remains the source of truth. Notion is an optional collaboration and
-planning destination for approved notes.
-
-Open an approved note in the local app and select **Sync to Notion**. The sync
-creates or updates one row in `Voice Notes - Inbox` with:
-
-- `Note`
-- `Title `
-- `Transcript`
-- `Summary`
-- `Lessons learned`
-- `Actions`
-- `Recorded`
-- `Source`
-- `Status`
-- `Allocation`
-- `Tags`
-
-Actions are written as separate checklist-style lines in the note's `Actions`
-property, excluding locally dismissed actions. Lessons are written as separate
-bullet lines in `Lessons learned`.
-
-The local database records the Notion page ID, URL, sync status, timestamp, and
-error text. Repeated syncs update the same page. If local page metadata is
-missing, Voice2Note searches by the full note title and then by the recording
-number suffix before creating a new page.
-
-Individual action rows also sync to `Actions - Voice Notes` when that database is
-shared with the `voice2note` integration and exposes this API schema:
+Configure `directory` in `obsidian_export.json` or set `VOICE2NOTE_OBSIDIAN_DIR`
+to an absolute folder inside an existing vault. The vault must have a
+`.obsidian` directory in the destination or an ancestor. Current local target:
 
 ```text
-Action       title
-Status       status
-Source       rich_text
-Confidence   number (percent format)
-Recorded     date
-Voice Note   relation
-Project Name  rich_text
+C:\Users\micha\Documents\ObsidianRoot\Voice to Notes\Notes
 ```
 
-The `Project Name` field receives the local project name. It is intentionally
-plain text, so the separate Notion Projects database does not need to be shared
-with the integration. The distinct name avoids conflicting with Notion's hidden
-`Project` relation when its related database is not shared.
+SQLite saves first, then automatically attempts export, including unreviewed
+notes. The Notes list/detail shows export status and errors. **Export to
+Obsidian** retries an unsuccessful export. Export failure does not remove the
+SQLite note or necessarily make intake fail.
+
+New filenames are `YYYY-MM-DD topic label - <20-character ID>.md`.
+The date comes from the note's UTC creation timestamp; the ID is derived from
+its source ID. A one- or two-word AI topic label is sanitized for Windows;
+summary/transcript keywords provide a fallback, then `untitled`.
+Existing exports are not renamed. Audio intermediate structured filenames also
+include a topic; document intermediates use `intake_########_structured.md`.
+
+Export is one-way and once per note. Editing, approving, reprocessing, moving,
+or deleting an already exported note does not export it again. Review status
+is a snapshot at export. Existing files are never overwritten. Publishing uses
+a filesystem hard link, so the destination filesystem must support that operation.
+
+## Legacy Notion integration
+
+`notion_sync.py`, `integrations.py`, migration/reconciliation scripts, database
+metadata, and mocked synchronization tests remain for historical/manual use.
+The current app and normal intake pipeline do not offer or automatically run
+Notion sync. Old Notion settings in `.env.example` are not prerequisites for
+normal operation. Use the [current operating procedure](SOP_Voice2Note_Database_Update_2026-07-09.md) for review and export.
 
 ## Configuration
 
@@ -544,20 +533,9 @@ Active local-AI settings:
 VOICE2NOTE_LOCAL_AI_ENABLED=true
 OLLAMA_BASE_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen2.5:3b
+OLLAMA_VISION_MODEL=gemma3:4b
 OLLAMA_TIMEOUT_SECONDS=180
 ```
-
-Active Notion sync settings:
-
-```dotenv
-NOTION_API_VERSION=2025-09-03
-NOTION_VOICE_NOTES_DATA_SOURCE_ID=f317fe9e-5f71-4dcb-bc90-72f47cf11b55
-NOTION_TASKS_DATA_SOURCE_ID=c9dd905b-7216-46a2-a1f3-33ea9388233c
-NOTION_SOURCE_NAME=Home computer
-NOTION_STATUS_NAME=New
-```
-
-The Notion API token remains in the local `.env` file and must not be committed.
 
 Optional Gmail settings:
 
@@ -587,10 +565,13 @@ Run one processing pass:
 
 ```powershell
 Set-Location "C:\Users\micha\DEV\voice2note"
-& "C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe" ".\main.py"
+& "C:\Users\micha\DEV\voice2note\.venv\Scripts\python.exe" ".\main.py"
 ```
 
-The command exits when the inbox is empty. For documents, saved email, URLs,
+The command processes one snapshot of the inbox and then exits. Legacy audio
+filenames must contain a numeric token (for example `Recording 647.wav`),
+because this route derives its source ID from the filename and modification
+date. The Drive/UI intake routes assign their own source IDs. For documents, saved email, URLs,
 and the full media-format list, use the Drive watcher or the browser Intake
 page instead.
 
@@ -600,14 +581,14 @@ Install or refresh Python dependencies:
 
 ```powershell
 Set-Location "C:\Users\micha\DEV\voice2note"
-& "C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe" -m pip install -r requirements.txt
+.\setup.ps1
 ```
 
 Verify core components:
 
 ```powershell
-& "C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe" --version
-& "C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe" -m pip show faster-whisper
+& "C:\Users\micha\DEV\voice2note\.venv\Scripts\python.exe" --version
+& "C:\Users\micha\DEV\voice2note\.venv\Scripts\python.exe" -m pip show faster-whisper
 .\tools\ffmpeg\bin\ffmpeg.exe -version
 .\tools\ffmpeg\bin\ffprobe.exe -version
 Test-Path "G:\My Drive\Transcribeit"
@@ -618,12 +599,14 @@ Invoke-RestMethod "http://127.0.0.1:8765/api/stats"
 Run the automated tests:
 
 ```powershell
-& "C:\Users\micha\DEV\envs\main-venv\Scripts\python.exe" -m unittest discover -s tests -v
+& "C:\Users\micha\DEV\voice2note\.venv\Scripts\python.exe" -m unittest discover -s tests -v
 ```
 
 The suite covers local-AI parsing, note/task persistence and editing, intake
-packages and search metadata, document/email extraction, Gmail deduplication,
-and Notion note/action synchronization.
+packages and search metadata, Windows OCR, mocked vision requests,
+document/email extraction, Gmail deduplication,
+Obsidian export/naming, and legacy mocked Notion synchronization. It does not
+exercise a live Drive watcher, speech recognition, Ollama inference, or Gmail OAuth.
 
 ## Process Checks
 
@@ -656,8 +639,9 @@ $watcherPid = Get-Content ".\output\state\watch_intake.pid"
 Get-Process -Id $watcherPid
 ```
 
-The watcher prevents a second instance from starting while its lock belongs to
-a running process.
+The watcher attempts to prevent duplicate instances using a PID file. This
+is not a reliable Windows singleton guarantee; see the historical audit below.
+A PID file alone does not establish that the watcher is healthy.
 
 ## Troubleshooting
 
@@ -668,8 +652,31 @@ Confirm that port `8765` is not already occupied.
 
 ### Watcher exits immediately
 
-Confirm that `G:\My Drive\Transcribeit` is mounted and accessible. Also inspect
-`output\state\watch_intake.pid`; a watcher may already be running.
+Confirm that `G:\My Drive\Transcribeit` is mounted and accessible. If the
+folder is absent, the watcher can keep polling silently rather than exiting.
+Inspect `logs\voice2note.log` and the running processes before launching
+another watcher. Do not delete a lock belonging to an active process.
+
+### A file is not appearing
+
+1. Use the exact folder `G:\My Drive\Transcribeit` (not a similarly spelled
+   folder). Put files directly in its root; subfolders and unsupported suffixes
+   are silently ignored. Ensure Google Drive has finished syncing the file.
+2. Confirm both app and watcher are running. Opening the browser alone does
+   not start intake. Avoid launching duplicate watchers.
+3. Allow up to 10 seconds for polling plus roughly 15 seconds of size-stability
+   checks, then transcription/AI time. Files are processed sequentially.
+4. Check `processed` and `failed`, then **Intake** and **Notes** in the app.
+   A completed intake can still be an unreviewed note or have a failed export.
+5. Read the newest log lines:
+
+   ```powershell
+   Get-Content .\logs\voice2note.log -Tail 40
+   ```
+
+For the phone test, place a spoken `.m4a`, `.wav`, or `.mp3` directly in that
+folder. Check the resulting transcript for accuracy, then its Obsidian export.
+An `.mp4` uses its audio track; saved web pages do not extract video audio.
 
 ### Local AI enrichment is missing
 
@@ -698,11 +705,16 @@ Check that local `ffmpeg.exe` and `ffprobe.exe` exist under
   email, attachments, and public web pages.
 - `gmail_intake.py` implements optional OAuth authorization, Gmail queries,
   deduplication, and processed-label handling.
+- `image_intake.py` decodes images and runs Windows OCR.
+- `image_description.py` requests local Ollama vision descriptions.
+- `obsidian_dashboard.py` refreshes the vault actions dashboard.
 - `pipeline.py` orchestrates transcription, enrichment, and local persistence.
-- `notion_sync.py` performs explicit, idempotent Notion synchronization.
+- `notion_sync.py` contains legacy manual Notion synchronization.
 - `local_ai.py` calls Ollama and validates structured extraction.
 - `transcription.py` runs Faster Whisper.
 - `notes.py` creates structured Markdown notes.
+- `obsidian_export.py` exports saved notes once to an existing vault.
+- `note_naming.py` sanitizes and derives topic labels.
 - `audio.py` validates, backs up, probes, and splits audio.
 - `watch_intake.py` watches the Google Drive intake folder.
 - `main.py` processes files already in the local inbox.
@@ -715,7 +727,7 @@ Check that local `ffmpeg.exe` and `ffprobe.exe` exist under
 - `tests/` contains local-AI, SQLite, intake, Gmail, editing, and Notion-sync tests.
 - `integrations.py` provides the shared Notion HTTP client.
 
-## August 2026 Update Summary
+## Historical August 2026 Update Summary
 
 The August 7 unified-intake release added:
 
@@ -731,3 +743,76 @@ The August 7 unified-intake release added:
 - Task-table note summaries, associated-note links, and inline task-title editing.
 - Updated Notion action rows using `Action`, `Status`, `Source`, `Confidence`,
   `Recorded`, `Voice Note`, and `Project Name`.
+
+## Automatic Obsidian actions dashboard
+
+`Master_Actions_Linked.md` in the configured vault is refreshed after each
+note export (including retries), on local web-app startup, and after task or
+note edits made through the web app. No Obsidian community plugin is required.
+It includes actions from all exported notes, grouped by status and project
+name, with links to existing source Markdown notes and a latest-notes list.
+
+The first refresh archives the recognized old exported action snapshot next
+to the dashboard. Subsequent refreshes replace only the marked managed block.
+Personal notes outside that block and checked action IDs are retained. A check
+in Obsidian is local to the dashboard: it does not update SQLite or source
+notes. App-completed tasks remain completed; dismissed tasks are listed as
+reference items. Edit task titles/projects in Voice to Notes, as generated
+wording is refreshed from SQLite. Source notes remain one-time exports.
+
+Dashboard failures are logged and returned in the export/API result's
+`dashboard` field; a dashboard failure does not undo a successful note export.
+An unavailable vault is never recreated. Unknown existing dashboard content or
+malformed markers are not overwritten. To retry or manually refresh:
+
+```powershell
+.\.venv\Scripts\python.exe .\obsidian_dashboard.py
+```
+
+## Long transcripts and follow-up categories
+
+Extraction explicitly uses a 32768-token context and bounded UTF-8 input chunks;
+every character is covered. Output-length failures are reported. Follow-ups use
+separate action, waiting_on, and suggested categories, with owner and evidence
+fields. Existing tasks default to action. Invalid evidence is excluded with a
+processing warning. The local 3B model can still misclassify ownership and confuse
+hypothetical discussion with commitments: review generated results before acting.
+Obsidian notes, the master dashboard, and the app detail view display categories.
+Suggested follow-ups are optional, never agreed commitments or deadlines.
+
+## Historical audit - November 1, 2026
+
+**Assessment: the core local workflow is operational, with reliability work still
+needed. This is not a claim that every integration or transcription is correct.**
+
+- The local API returned note, task and project statistics.
+- Ollama responded and listed `qwen2.5:3b`.
+- The watcher archived a test video and created a linked SQLite note.
+  The Markdown export was recorded as successful. This test verified the intake
+  and export path only. Review the transcript separately to assess speech recognition.
+- The Drive root had no pending supported files when inspected. Its remaining
+  saved-page asset directory is ignored because the watcher is not recursive.
+- All **32 automated tests passed**; SQLite `PRAGMA quick_check` returned `ok`.
+- A fresh phone recording, real Gmail authorization/intake, and all supported
+  file formats were not tested end to end in this audit.
+
+Implemented: local audio transcription, document/email/public-link intake,
+searchable packages, note/task/project editing, optional local AI, and automatic
+one-time Obsidian export. Gmail collection is implemented but optional. Notion
+is legacy code, no longer a current UI destination.
+
+Open reliability work found during inspection:
+
+- Two watcher process trees were present. The PID probe uses `os.kill(pid, 0)` instead of a Windows-native
+  process-liveness check; singleton handling needs review and Windows testing. Do not rely on starting a second watcher as a
+  health check. No processes were stopped or restarted during this audit.
+- File locks have no automatic stale recovery. A stale lock can block a new file with the same name.
+- Zero-byte or continuously changing files can wait indefinitely and block the
+  sequential watcher. Missing Drive mounts have no visible health alert.
+- An interrupted import left a queued source. A second import of the same PDF completed.
+  There is no automatic queue recovery or source retry button. Check for an existing note before resubmitting.
+- Audio quality checking is only a 32,000-byte minimum, not speech, silence,
+  clipping, or loudness detection. Transcript cleanup and classification are
+  basic rules, and recognition/AI output still needs human review.
+- At the time of this audit, OCR, robust job recovery, watcher integration tests, and redirect validation
+  for web captures were gaps. Image OCR was added in December. There is no automatic Windows service startup.

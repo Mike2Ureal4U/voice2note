@@ -16,3 +16,7 @@ work/
 tools/ffmpeg/bin/*
 !tools/ffmpeg/bin/.gitkeep
 tools/ffmpeg/*.zip
+
+# Project-local Python environment and editor preferences
+.venv/
+.vscode/

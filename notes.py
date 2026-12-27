@@ -77,13 +77,15 @@ def structure_note(
         lessons = "\n".join(f"- {lesson}" for lesson in enrichment.lessons_learned)
         sections.append(f"\n## Lessons Learned\n\n{lessons}\n")
 
-    if enrichment and enrichment.actions:
-        action_lines = []
-        for action in enrichment.actions:
-            project = f" ({action.project})" if action.project else ""
-            action_lines.append(f"[ ]{project} {action.title}")
-        actions_text = "\n".join(action_lines)
-        sections.append(f"\n## Actions\n\n{actions_text}\n")
+    if enrichment:
+        for category, heading in [('action', 'Actions'), ('waiting_on', 'Waiting on'), ('suggested', 'Suggested follow-ups')]:
+            action_lines = []
+            for action in enrichment.actions:
+                if action.category != category:
+                    continue
+                project = f" ({action.project})" if action.project else ""
+                action_lines.append(f"[ ]{project} {action.title}")
+            sections.append(f"\n## {heading}\n\n" + ('\n'.join(action_lines) or '(None extracted.)') + '\n')
 
     return "".join(sections)
 
