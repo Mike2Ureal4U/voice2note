@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1020" width="1440" height="1020" role="img" aria-labelledby="title desc">
+<title id="title">Voice2Note — from source to searchable note</title>
+<desc id="desc">Web, Drive and optional Gmail intake feed media, picture and text extraction. Optional Qwen enrichment precedes SQLite storage. Review and Obsidian export are independent.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#497081"/></marker></defs>
+<rect width="1440" height="1020" fill="#f5f8fa"/>
+<g font-family="Segoe UI, Arial, sans-serif">
+<text x="54" y="65" font-size="46" font-weight="700" fill="#11334a">Voice2Note</text>
+<text x="334" y="63" font-size="30" font-weight="400" fill="#294757">From source to searchable note</text>
+<text x="1182" y="60" font-size="20" font-weight="700" fill="#076b68">27 DEC 2026</text>
+<text x="54" y="136" font-size="21" font-weight="700" fill="#09756d">01</text>
+<text x="54" y="169" font-size="24" font-weight="700" fill="#12344a">Intake</text>
+<rect x="236" y="102" width="1148" height="114" rx="12" fill="#e1f2ef" stroke="#b8ded9" stroke-width="2"/>
+<text x="264" y="142" font-size="23" font-weight="700" fill="#294757">Web app  ·  files and links</text>
+<text x="656" y="142" font-size="23" font-weight="700" fill="#294757">Drive  ·  Transcribeit</text>
+<text x="1022" y="142" font-size="23" font-weight="700" fill="#294757">Gmail  ·  optional</text>
+<text x="264" y="185" font-size="21" font-weight="400" fill="#294757">Each package groups sources and tags. Files are copied locally. Links are fetched over the network.</text>
+<path d="M810 216V243M418 243H1202" fill="none" stroke="#497081" stroke-width="2.5"/>
+<text x="54" y="302" font-size="21" font-weight="700" fill="#09756d">02</text>
+<text x="54" y="335" font-size="24" font-weight="700" fill="#12344a">Extract</text>
+<path d="M418 243V267" fill="none" stroke="#497081" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="236" y="270" width="364" height="184" rx="12" fill="#fff" stroke="#cbdbe1" stroke-width="2"/>
+<text x="257" y="310" font-size="25" font-weight="700" fill="#12344a">Audio and video</text>
+<text x="257" y="350" font-size="20" font-weight="400" fill="#294757">FFprobe and FFmpeg</text>
+<text x="257" y="380" font-size="20" font-weight="400" fill="#294757">Faster Whisper · base, CPU</text>
+<text x="257" y="410" font-size="20" font-weight="400" fill="#294757">Speech → transcript</text>
+<path d="M810 243V267" fill="none" stroke="#497081" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="628" y="270" width="364" height="184" rx="12" fill="#fff" stroke="#cbdbe1" stroke-width="2"/>
+<text x="649" y="310" font-size="25" font-weight="700" fill="#12344a">Photos and scans</text>
+<text x="649" y="350" font-size="20" font-weight="400" fill="#294757">Windows OCR → visible text</text>
+<text x="649" y="380" font-size="20" font-weight="400" fill="#294757">Gemma 3 4B → description</text>
+<text x="649" y="410" font-size="20" font-weight="400" fill="#294757">Optional on direct uploads</text>
+<path d="M1202 243V267" fill="none" stroke="#497081" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="1020" y="270" width="364" height="184" rx="12" fill="#fff" stroke="#cbdbe1" stroke-width="2"/>
+<text x="1041" y="310" font-size="25" font-weight="700" fill="#12344a">Documents and links</text>
+<text x="1041" y="350" font-size="20" font-weight="400" fill="#294757">PDF, Word, text and HTML</text>
+<text x="1041" y="380" font-size="20" font-weight="400" fill="#294757">Email body and attachments</text>
+<text x="1041" y="410" font-size="20" font-weight="400" fill="#294757">Public pages → text</text>
+<path d="M418 454V481H1202V454M810 454V481" fill="none" stroke="#497081" stroke-width="2.5"/>
+<path d="M810 481V505" fill="none" stroke="#497081" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="54" y="546" font-size="21" font-weight="700" fill="#09756d">03</text>
+<text x="54" y="579" font-size="24" font-weight="700" fill="#12344a">Structure</text>
+<rect x="236" y="508" width="1148" height="104" rx="12" fill="#e1f2ef" stroke="#b8ded9" stroke-width="2"/>
+<text x="264" y="549" font-size="25" font-weight="700" fill="#065e5b">Optional local enrichment   /   Ollama · Qwen2.5 3B</text>
+<text x="264" y="586" font-size="21" font-weight="400" fill="#294757">Add a topic, summary, lessons and follow-ups to the extracted text. Write structured Markdown.</text>
+<path d="M810 612V660" fill="none" stroke="#497081" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="54" y="702" font-size="21" font-weight="700" fill="#09756d">04</text>
+<text x="54" y="735" font-size="24" font-weight="700" fill="#12344a">Store</text>
+<rect x="236" y="663" width="1148" height="105" rx="12" fill="#12344a" stroke="#12344a" stroke-width="2"/>
+<text x="264" y="706" font-size="26" font-weight="700" fill="#ffffff">SQLite   /   data\voice2note.db</text>
+<text x="264" y="744" font-size="21" font-weight="400" fill="#def1f4">Source of record for intake, search, notes, lessons, tasks and projects. New notes start in review.</text>
+<path d="M810 768V795M418 795H1202" fill="none" stroke="#497081" stroke-width="2.5"/>
+<text x="54" y="856" font-size="21" font-weight="700" fill="#09756d">05</text>
+<text x="54" y="889" font-size="24" font-weight="700" fill="#12344a">Use</text>
+<path d="M418 795V819" fill="none" stroke="#497081" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="236" y="822" width="364" height="166" rx="12" fill="#fff" stroke="#cbdbe1" stroke-width="2"/>
+<text x="257" y="862" font-size="25" font-weight="700" fill="#12344a">Review in the app</text>
+<text x="257" y="902" font-size="20" font-weight="400" fill="#294757">FastAPI · 127.0.0.1:8765</text>
+<text x="257" y="932" font-size="20" font-weight="400" fill="#294757">Correct notes and tasks.</text>
+<text x="257" y="962" font-size="20" font-weight="400" fill="#294757">Approve or archive locally.</text>
+<path d="M810 795V819" fill="none" stroke="#497081" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="628" y="822" width="364" height="166" rx="12" fill="#fff" stroke="#cbdbe1" stroke-width="2"/>
+<text x="649" y="862" font-size="25" font-weight="700" fill="#12344a">Obsidian note</text>
+<text x="649" y="902" font-size="20" font-weight="400" fill="#294757">One export when configured.</text>
+<text x="649" y="932" font-size="20" font-weight="400" fill="#294757">Can occur before approval.</text>
+<text x="649" y="962" font-size="20" font-weight="400" fill="#294757">Later edits stay separate.</text>
+<path d="M1202 795V819" fill="none" stroke="#497081" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="1020" y="822" width="364" height="166" rx="12" fill="#fff" stroke="#cbdbe1" stroke-width="2"/>
+<text x="1041" y="862" font-size="25" font-weight="700" fill="#12344a">Actions dashboard</text>
+<text x="1041" y="902" font-size="20" font-weight="400" fill="#294757">Refreshes from SQLite for</text>
+<text x="1041" y="932" font-size="20" font-weight="400" fill="#294757">exported notes. Vault checks</text>
+<text x="1041" y="962" font-size="20" font-weight="400" fill="#294757">stay in Obsidian.</text>
+</g>
+</svg>

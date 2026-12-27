@@ -1,305 +1,82 @@
-# Voice2Note Data Flow Diagram
+# Voice2Note architecture and data flow
 
-This diagram shows the current Voice2Note data flow from audio intake through transcription, local enrichment, SQLite persistence, human review, and optional Notion sync. Function and model names match the Python codebase.
+Updated 27 December 2026 · [Operating procedure](SOP_Voice2Note_Database_Update_2026-07-09.md) · [Configuration](README.md#configuration) · [Scalable diagram](Voice2Note_Stack.svg)
 
-## Main Data Flow
+![Web, Drive and Gmail sources pass through extraction, optional enrichment and SQLite before review and Obsidian output.](Voice2Note_Stack.png)
 
-```mermaid
-flowchart LR
-    drive[Google Drive intake<br/>G:\My Drive\Transcribeit]
-    manual[Manual inbox<br/>inbox_audio]
-    processedDrive[(Drive processed / failed folders)]
-    inbox[(Local inbox_audio)]
-    processedInbox[(output\processed_inbox_audio<br/>output\failed_inbox_audio)]
-    backups[(output\audio_backups)]
-    rawFiles[(output\raw_transcripts)]
-    structuredFiles[(output\structured_notes)]
-    stateFiles[(output\state result JSON)]
-    sqlite[(SQLite<br/>data\voice2note.db)]
-    app[Local web app<br/>FastAPI + web UI]
-    notion[(Notion<br/>Voice Notes - Inbox<br/>Tasks Private optional)]
-    ollama[Ollama API<br/>qwen2.5:3b]
-    whisper[Faster Whisper<br/>base CPU int8]
-    ffmpeg[FFmpeg / FFprobe]
+**SQLite owns the working copy.** The browser edits that copy. An Obsidian note captures a single point in time, while the actions dashboard reads the latest tasks for exported notes. A successful import, a human approval and an export are three separate events.
 
-    drive -->|watch_intake_folder| W1[watch_intake.py]
-    W1 --> W2[iter_intake_files]
-    W2 --> W3[process_intake_file]
-    W3 --> W4[claim_intake_file]
-    W3 --> W5[import_audio_file]
-    W5 --> W6[wait_until_file_is_ready]
-    W5 --> W7[make_inbox_path]
-    W5 --> W8[copy_file_resiliently]
-    W8 --> inbox
-    W3 --> W9[archive_source_file]
-    W9 --> processedDrive
-
-    manual --> inbox
-    inbox --> M1[main.py main]
-    W3 --> M2[process_audio_files]
-    M1 --> M2
-    M2 --> P0[pipeline.process_audio_file]
-
-    P0 --> D1[AudioAsset]
-    P0 --> D2[TranscriptBundle]
-    P0 --> D3[ProcessingDecision]
-
-    P0 --> A1[audio_quality_ok]
-    A1 -->|fail| R1[review.make_result<br/>completed=false]
-
-    A1 --> A2[save_independent_backup]
-    A2 --> backups
-    A2 --> A3[sha256_file]
-    A3 --> A4[verify_backup]
-    A4 -->|fail| R1
-
-    A4 --> A5[ffprobe_duration_seconds]
-    A5 --> ffmpeg
-    A5 --> A6[split_audio_if_needed]
-    A6 --> ffmpeg
-    A6 --> D1
-
-    A6 --> T1[transcribe_audio_local]
-    T1 --> whisper
-    T1 --> D2
-
-    D2 --> N1[build_source_id]
-    D2 --> T2[save_raw_transcript]
-    T2 --> rawFiles
-    D2 --> N2[cleanup_transcript]
-
-    N2 --> L1{local_ai_enabled?}
-    L1 -->|yes| L2[extract_note_insights]
-    L2 --> ollama
-    L2 --> L3[parse_enrichment_response]
-    L3 --> D4[NoteEnrichment<br/>summary, lessons, actions]
-    D4 --> D5[ActionItem]
-    L1 -->|no| D4
-
-    N2 --> N3[validate_transcript_integrity]
-    N2 --> N4[determine_note_type]
-    D4 --> N5[structure_note]
-    N4 --> N5
-    N5 --> T3[save_structured_note]
-    T3 --> structuredFiles
-    N5 --> N6[is_note_ready_for_db_update]
-    N6 -->|not ready| R1
-
-    N6 --> N7[determine_stream]
-    N7 --> S1[Voice2NoteStorage.save_note]
-    D2 --> S1
-    D3 --> S1
-    S1 --> S2[initialize / migrate schema]
-    S1 --> S3[_get_or_create_project]
-    S1 --> sqlite
-    sqlite --> Q1[(notes)]
-    sqlite --> Q2[(lessons)]
-    sqlite --> Q3[(tasks)]
-    sqlite --> Q4[(projects)]
-
-    S1 --> R2[review.make_result<br/>ProcessingResult completed=true]
-    R1 --> M3[archive_inbox_file]
-    R2 --> M3
-    M3 --> processedInbox
-    M3 --> M4[write_processing_result]
-    M4 --> stateFiles
-
-    sqlite --> app
-    app --> API1[list_notes / get_note]
-    app --> API2[update_note_status]
-    app --> API3[list_tasks / update_task]
-    app --> API4[list_projects / create_project]
-    API2 --> sqlite
-    API3 --> sqlite
-    API4 --> sqlite
-
-    app -->|approved note only| NS1[sync_note_to_notion]
-    NS1 --> NS2[_validate_schema]
-    NS1 --> NS3[_upsert_note_page]
-    NS1 --> NS4[_sync_tasks]
-    NS2 --> notion
-    NS3 --> notion
-    NS4 --> notion
-    NS1 --> S4[update_note_notion_sync]
-    NS4 --> S5[update_task_notion_sync]
-    S4 --> sqlite
-    S5 --> sqlite
-```
-
-## Core Python Models
+## Processing routes
 
 ```mermaid
-classDiagram
-    class AudioAsset {
-        Path source_path
-        Optional~Path~ backup_path
-        Optional~float~ duration_seconds
-        list~Path~ split_paths
-        Optional~str~ checksum
-    }
-
-    class TranscriptBundle {
-        str raw_text
-        str cleaned_text
-        str structured_text
-        NoteEnrichment enrichment
-        str source_filename
-        str source_id
-        Optional~Path~ raw_transcript_path
-        Optional~Path~ structured_note_path
-    }
-
-    class NoteEnrichment {
-        str summary
-        list~str~ lessons_learned
-        list~ActionItem~ actions
-        str provider
-        str model
-    }
-
-    class ActionItem {
-        str title
-        Optional~str~ project
-        float confidence
-    }
-
-    class ProcessingDecision {
-        NoteType note_type
-        StreamType stream_type
-        Optional~str~ database_name
-        bool ready_for_db_update
-        bool review_required
-        list~str~ issues
-    }
-
-    class ProcessingResult {
-        AudioAsset asset
-        TranscriptBundle transcript
-        ProcessingDecision decision
-        dict storage_result
-        dict notion_result
-        bool completed
-        str timestamp
-    }
-
-    class NoteType {
-        meeting
-        study
-        general
-        unknown
-    }
-
-    class StreamType {
-        work
-        private
-        unknown
-    }
-
-    ProcessingResult --> AudioAsset
-    ProcessingResult --> TranscriptBundle
-    ProcessingResult --> ProcessingDecision
-    TranscriptBundle --> NoteEnrichment
-    NoteEnrichment --> ActionItem
-    ProcessingDecision --> NoteType
-    ProcessingDecision --> StreamType
+flowchart TD
+    Web["Browser via FastAPI"] --> Intake["Intake package and source records"]
+    Drive["Drive watcher"] --> Intake
+    Gmail["Optional Gmail collector"] --> Email["Saved message and supported attachments"]
+    Email --> Intake
+    Intake --> Media["Audio or video"]
+    Legacy["Legacy inbox_audio via main.py"] --> Media
+    Media --> Backup["Size and backup checks, FFprobe and FFmpeg"]
+    Backup --> Speech["Faster Whisper on CPU"]
+    Speech --> Text["Extracted text"]
+    Intake --> Picture["Image"]
+    Picture --> OCR["Windows OCR"]
+    OCR --> Text
+    Picture -.->|Direct upload with descriptions selected| Vision["Ollama with Gemma 3 4B"]
+    Vision --> Text
+    Intake --> Docs["PDF, DOCX, text, HTML or email body"]
+    Intake --> URL["Public URL or URL-only TXT"]
+    URL --> Docs
+    Docs --> Text
+    Text -->|Enrichment on| Qwen["Ollama with Qwen2.5 3B"]
+    Text -->|Enrichment off| Note["Structured Markdown"]
+    Qwen --> Note
+    Note --> DB[("SQLite")]
+    DB <-->|Read and edit| App["Notes, Tasks and Projects"]
+    DB -->|When configured| Vault["One-time Markdown export"]
+    DB -->|Exported notes only| Dash["Master_Actions_Linked.md"]
 ```
 
-## SQLite Entity Flow
+The legacy inbox skips package creation and intake search. The Drive watcher calls the unified processor directly. Email attachments re-enter the file router independently. A web upload of an email does not enable image descriptions for its attachments.
+
+## Components and boundaries
+
+| Responsibility | Implementation | Result |
+| --- | --- | --- |
+| Local UI | `web/`, `app.py`, Uvicorn on `127.0.0.1:8765` | Intake, search, note review, tasks and projects |
+| Intake | `watch_intake.py`, `gmail_intake.py`, `intake_processor.py`, `intake_storage.py` | Package, source metadata, preserved files, extracted text and processing status |
+| Media | `pipeline.py`, `audio.py`, `transcription.py` | Verified backup, raw transcript, cleaned text and readiness checks |
+| Pictures | `image_intake.py`, `image_description.py` | Pillow and pillow-heif decode images. Windows reads text. A local vision model can describe the first frame or page. |
+| Documents | `intake_processor.py` | pypdf, python-docx, email and HTML parsers extract text. Image-only PDFs need page conversion. |
+| Text analysis | `local_ai.py`, `models.py`, `notes.py` | Chunked text, validated summaries, lessons and follow-ups with supporting quotes |
+| Persistence | `storage.py`, `intake_storage.py` | SQLite records and FTS5 search, with a LIKE fallback |
+| Publication | `obsidian_export.py`, `note_naming.py`, `obsidian_dashboard.py` | One Markdown file per exported note and a separately refreshed dashboard |
+
+The Windows app uses Python 3.13 in `.venv`. Ollama serves both models on `127.0.0.1:11434`. Image requests check the model's vision capability, reject cloud models and use a direct loopback connection. The text model uses the configured `OLLAMA_BASE_URL`. Keep that address local for local text processing. Drive sync, Gmail, public links and model downloads can use the network. Voice2Note has no OpenAI dependency for images. Notion code remains for historical use.
+
+## Working data
 
 ```mermaid
 erDiagram
-    notes ||--o{ lessons : "note_id"
-    notes ||--o{ tasks : "note_id"
-    projects ||--o{ tasks : "project_id"
-
-    notes {
-        integer id PK
-        text source_id UK
-        text source_filename
-        text audio_path
-        text note_type
-        text stream_type
-        text status
-        text raw_transcript
-        text cleaned_transcript
-        text structured_text
-        text summary
-        text issues_json
-        text notion_page_id
-        text notion_page_url
-        text notion_sync_status
-        text notion_synced_at
-        text notion_sync_error
-        text created_at
-        text updated_at
-    }
-
-    lessons {
-        integer id PK
-        integer note_id FK
-        text text
-        integer position
-    }
-
-    tasks {
-        integer id PK
-        integer note_id FK
-        integer project_id FK
-        text title
-        real confidence
-        text status
-        text notion_page_id
-        text notion_page_url
-        text notion_sync_status
-        text notion_synced_at
-        text notion_sync_error
-        text created_at
-        text updated_at
-    }
-
-    projects {
-        integer id PK
-        text name UK
-        integer active
-        text notion_page_id
-        text created_at
-    }
+    intake_packages ||--o{ intake_sources : groups
+    intake_packages ||--o{ intake_package_tags : has
+    tags ||--o{ intake_package_tags : labels
+    intake_sources o|..o| notes : links
+    notes ||--o{ lessons : contains
+    notes ||--o{ tasks : contains
+    projects o|--o{ tasks : organizes
 ```
 
-## Review and Sync Gate
+`intake_sources.note_id` is an application link without a database foreign key. The independent `notes.source_id` identifies a note on save. Reusing it replaces the extracted lessons and tasks. Uploading the same file again normally creates a new intake source. The intake index stores source text, so review edits in SQLite need not match the original searchable text.
 
-```mermaid
-flowchart LR
-    note[SQLite note status=review]
-    review[Review note<br/>summary, lessons, actions, transcript, sync state]
-    edit[Edit tasks/projects as needed]
-    approve{Approve note?}
-    unapproved[Archive or leave unapproved]
-    approved[SQLite note status=approved]
-    sync{Sync to Notion?}
-    localOnly[Remain local]
-    notionSync[sync_note_to_notion]
-    notionPage[Create/update Notion page<br/>and optional task pages]
+## Where to look when results differ
 
-    note --> review --> edit --> approve
-    approve -->|No| unapproved
-    approve -->|Yes| approved
-    approved --> sync
-    sync -->|No| localOnly
-    sync -->|Yes| notionSync --> notionPage
-```
+| Observation | First check |
+| --- | --- |
+| File moved to `processed`, attachment missing | Check every source in the package. The Drive archive follows the parent file's status. |
+| Text present, no picture description | Confirm direct upload, selected mode and the source warning. |
+| Note exists, no actions | Check AI settings, processing issues and exact evidence. A note can have no supported commitments. |
+| Approved note still shows review in Obsidian | The initial export preserves the original status. |
+| Task differs between dashboard and note | The dashboard reads current SQLite tasks. The exported note is a snapshot. |
 
-## Key Function Responsibilities
-
-- `watch_intake_folder()` polls the Google Drive intake folder and prevents duplicate watcher instances.
-- `process_intake_file()` claims, imports, archives, and hands the local inbox file to processing.
-- `process_audio_files()` loops local inbox files and writes result JSON state.
-- `process_audio_file()` is the central pipeline orchestrator.
-- `audio_quality_ok()`, `save_independent_backup()`, `verify_backup()`, `ffprobe_duration_seconds()`, and `split_audio_if_needed()` prepare safe audio input.
-- `transcribe_audio_local()` produces the raw transcript with Faster Whisper.
-- `save_raw_transcript()` writes the raw transcript file.
-- `cleanup_transcript()`, `validate_transcript_integrity()`, `determine_note_type()`, `structure_note()`, `save_structured_note()`, `is_note_ready_for_db_update()`, and `determine_stream()` prepare the note package.
-- `local_ai_enabled()`, `extract_note_insights()`, and `parse_enrichment_response()` enrich the note with summary, lessons, and actions.
-- `Voice2NoteStorage.save_note()` persists notes, lessons, tasks, and projects to SQLite.
-- FastAPI handlers in `app.py` expose local review, approval, task/project editing, and sync commands.
-- `sync_note_to_notion()` validates the approved note, upserts the Notion page, optionally syncs tasks, and writes sync metadata back to SQLite.
+See the [SOP](SOP_Voice2Note_Database_Update_2026-07-09.md) for verification, recovery and safe reprocessing.

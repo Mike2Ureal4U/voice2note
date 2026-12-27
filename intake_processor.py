@@ -19,6 +19,7 @@ from urllib import error, parse, request
 
 from config import INTAKE_STORAGE_DIR, STRUCTURED_NOTES_DIR, ensure_directories
 from helpers import sha256_file
+from image_intake import IMAGE_SUFFIXES, extract_image_text, process_image
 from intake_storage import IntakeStorage
 from local_ai import LocalAIError, extract_note_insights, local_ai_enabled
 from models import ProcessingDecision, TranscriptBundle
@@ -35,7 +36,7 @@ except ImportError:
 MEDIA_SUFFIXES = {".mp3", ".wav", ".m4a", ".mp4", ".aac", ".mov", ".mpeg", ".mpg"}
 TEXT_SUFFIXES = {".txt", ".md", ".csv", ".json", ".log", ".rtf"}
 DOCUMENT_SUFFIXES = {".pdf", ".docx", ".html", ".htm", ".eml"} | TEXT_SUFFIXES
-SUPPORTED_SUFFIXES = MEDIA_SUFFIXES | DOCUMENT_SUFFIXES
+SUPPORTED_SUFFIXES = MEDIA_SUFFIXES | DOCUMENT_SUFFIXES | IMAGE_SUFFIXES
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 MAX_WEB_BYTES = 20 * 1024 * 1024
 
@@ -272,6 +273,8 @@ def _message_body(message: Message) -> str:
 
 def extract_text(path: Path) -> str:
     suffix = path.suffix.lower()
+    if suffix in IMAGE_SUFFIXES:
+        return extract_image_text(path)
     if suffix == ".pdf":
         return _extract_pdf(path)
     if suffix == ".docx":
@@ -321,7 +324,7 @@ def _materialize_linked_markdown(
 
 def _create_note_from_text(path: Path, display_name: str, text: str, source_id: int) -> int:
     cleaned = cleanup_transcript(text)
-    if len(cleaned) < 20:
+    if not cleaned or (len(cleaned) < 20 and path.suffix.lower() not in IMAGE_SUFFIXES):
         raise IntakeProcessingError("No usable text was found in this source.")
     stable_id = f"intake_{source_id:08d}"
     transcript = TranscriptBundle(
@@ -355,12 +358,15 @@ def _create_note_from_text(path: Path, display_name: str, text: str, source_id: 
     return int(result["note_id"])
 
 
-def process_file_source(source_id: int, *, storage: Optional[IntakeStorage] = None) -> None:
+def process_file_source(
+    source_id: int, *, storage: Optional[IntakeStorage] = None, describe_images: bool = False
+) -> None:
     storage = storage or IntakeStorage()
     source = storage.get_source(source_id)
     if source is None or not source.get("stored_path"):
         raise IntakeProcessingError("Intake source file is missing.")
     path = Path(source["stored_path"])
+    warning = None
     try:
         if path.suffix.lower() in MEDIA_SUFFIXES:
             result = process_audio_file(
@@ -374,7 +380,10 @@ def process_file_source(source_id: int, *, storage: Optional[IntakeStorage] = No
                 raise IntakeProcessingError(issue)
             note_id = int(result.storage_result["note_id"])
         else:
-            text = extract_text(path)
+            if describe_images and path.suffix.lower() in IMAGE_SUFFIXES:
+                text, warning = process_image(path, describe=True)
+            else:
+                text = extract_text(path)
             note_path = path
             note_display_name = source["display_name"]
             link_url = _text_url_pointer(text) if path.suffix.lower() == ".txt" else None
@@ -397,7 +406,9 @@ def process_file_source(source_id: int, *, storage: Optional[IntakeStorage] = No
             note_id = _create_note_from_text(
                 note_path, note_display_name, text, source_id
             )
-        storage.update_source(source_id, status="complete", extracted_text=text, note_id=note_id)
+        storage.update_source(
+            source_id, status="complete", extracted_text=text, note_id=note_id, error=warning
+        )
     except Exception as exc:
         storage.update_source(source_id, status="failed", error=str(exc))
 

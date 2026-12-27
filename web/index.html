@@ -60,10 +60,16 @@
             <label>Category<input name="category" type="text" placeholder="Research, client, personal..."></label>
             <label class="wide-field">Tags<input name="tags" type="text" placeholder="Comma-separated: tax, 2026, receipts"></label>
             <label class="wide-field">Description<textarea name="description" rows="3" placeholder="Optional context for future retrieval"></textarea></label>
-            <label class="wide-field upload-field">Files<input name="files" type="file" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.eml,.mp3,.wav,.m4a,.mp4,.aac,.mov,.mpeg,.mpg"></label>
+            <label class="wide-field upload-field">Files and photos<input name="files" type="file" multiple accept=".pdf,.docx,.txt,.md,.csv,.json,.html,.htm,.eml,.mp3,.wav,.m4a,.mp4,.aac,.mov,.mpeg,.mpg,.jpg,.jpeg,.jpe,.jfif,.png,.apng,.webp,.gif,.bmp,.tif,.tiff,.heic,.heif,.avif"></label>
+            <label class="wide-field">Photo processing
+              <select name="photo_mode" autocomplete="off">
+                <option value="local">Read visible text locally</option>
+                <option value="describe">Read text and describe photos locally with Ollama</option>
+              </select>
+            </label>
             <label class="wide-field">Web links<textarea name="links" rows="3" placeholder="One public http(s) link per line"></textarea></label>
           </div>
-          <p class="muted form-help">Original filenames are preserved. You can assign cleaner display names after processing.</p>
+          <p class="muted form-help">Descriptions apply to directly uploaded images only, using the first frame or page. Original filenames are preserved. You can assign cleaner display names after processing.</p>
         </form>
 
         <div id="intake-list" class="intake-list"></div>
@@ -193,6 +199,6 @@
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=intake-1"></script>
+  <script src="/static/app.js?v=intake-2"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -18,6 +18,7 @@ from intake_processor import (
 )
 from intake_storage import IntakeStorage
 from obsidian_export import export_note
+from obsidian_dashboard import refresh_dashboard
 from storage import Voice2NoteStorage
 
 
@@ -33,6 +34,7 @@ app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 def initialize_app() -> None:
     storage.initialize()
     intake_storage.initialize()
+    refresh_dashboard(storage)
 
 
 @app.get("/")
@@ -66,7 +68,7 @@ def update_note(note_id: int, payload: dict[str, Any] = Body(...)) -> dict[str, 
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not updated:
         raise HTTPException(status_code=404, detail="Note not found.")
-    return {"success": True}
+    return {"success": True, "dashboard": refresh_dashboard(storage)}
 
 
 @app.patch("/api/notes/{note_id}/content")
@@ -83,7 +85,7 @@ def update_note_content(note_id: int, payload: dict[str, Any] = Body(...)) -> di
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not updated:
         raise HTTPException(status_code=404, detail="Note not found.")
-    return {"success": True}
+    return {"success": True, "dashboard": refresh_dashboard(storage)}
 
 
 @app.post("/api/notes/{note_id}/export-obsidian")
@@ -115,7 +117,7 @@ def update_task(task_id: int, payload: dict[str, Any] = Body(...)) -> dict[str, 
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not updated:
         raise HTTPException(status_code=404, detail="Task not found or no changes supplied.")
-    return {"success": True}
+    return {"success": True, "dashboard": refresh_dashboard(storage)}
 
 
 @app.get("/api/projects")
@@ -152,6 +154,7 @@ def create_intake(
     tags: str = Form(""),
     links: str = Form(""),
     files: list[UploadFile] = File(default=[]),
+    x_describe_images: bool = Header(False),
 ) -> dict[str, Any]:
     urls = [value.strip() for value in links.splitlines() if value.strip()]
     usable_files = [item for item in files if item.filename]
@@ -206,7 +209,9 @@ def create_intake(
                 checksum=checksum,
                 byte_size=byte_size,
             )
-            process_file_source(source_id, storage=intake_storage)
+            process_file_source(
+                source_id, storage=intake_storage, describe_images=x_describe_images is True
+            )
             if suffix == ".eml":
                 import_email_attachments(
                     package_id, source_id, stored_path, storage=intake_storage
