@@ -16,7 +16,7 @@ class DashboardTests(ObsidianExportTests):
         self.assertEqual(next(self.vault.glob('*.before-auto-*.md')).read_text(encoding='utf-8'), original)
         text = page.read_text(encoding='utf-8')
         self.assertIn('- [x] Call tomorrow', text)
-        self.assertIn('### Sample 6', text)
+        self.assertIn('### Example Project', text)
         self.assertIn('[[Voice to Notes/Notes/', text)
         page.write_text(text + 'My personal reminder\n', encoding='utf-8')
         self.transcript.source_id = 'second'

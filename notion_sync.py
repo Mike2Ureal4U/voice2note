@@ -8,7 +8,6 @@ from integrations import NOTION_RICH_TEXT_LIMIT, _normalize_notion_id, _request_
 from storage import Voice2NoteStorage
 
 
-DEFAULT_MEETINGS_NOTES_DATA_SOURCE_ID = "example-id"
 
 NOTE_REQUIRED_PROPERTIES = {
     "Meeting or Note": "title",
@@ -493,9 +492,10 @@ def sync_note_to_notion(
         "NOTION_MEETINGS_NOTES_DATA_SOURCE_ID",
         _data_source_id(
             "NOTION_VOICE_NOTES_DATA_SOURCE_ID",
-            DEFAULT_MEETINGS_NOTES_DATA_SOURCE_ID,
         ),
     )
+    if not data_source_id:
+        raise NotionSyncError("Configure a Notion notes data source in .env before syncing.")
     storage.update_note_notion_sync(note_id, status="syncing")
     try:
         _validate_schema(data_source_id, NOTE_REQUIRED_PROPERTIES)

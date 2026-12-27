@@ -29,7 +29,7 @@ class Voice2NoteStorageTests(unittest.TestCase):
                 actions=[
                     ActionItem(
                         title="Email recruiter",
-                        project="Sample 6",
+                        project="Example Project",
                         confidence=0.9,
                     )
                 ],
@@ -54,7 +54,7 @@ class Voice2NoteStorageTests(unittest.TestCase):
         self.assertEqual(note["summary"], "Summary")
         self.assertEqual(note["lessons"][0]["text"], "Lesson one")
         self.assertEqual(note["tasks"][0]["title"], "Email recruiter")
-        self.assertEqual(note["tasks"][0]["project_name"], "Sample 6")
+        self.assertEqual(note["tasks"][0]["project_name"], "Example Project")
         self.assertEqual(note["notion_sync_status"], "not_synced")
         self.assertIsNone(note["tasks"][0]["project_notion_page_id"])
 

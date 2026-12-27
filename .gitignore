@@ -20,3 +20,16 @@ tools/ffmpeg/*.zip
 # Project-local Python environment and editor preferences
 .venv/
 .vscode/
+
+# Private settings, scratch files and workstation-specific exports
+.env.*
+!.env.example
+*.local.json
+obsidian_export.json
+Untitled-1.txt
+*.pdf
+*.sqlite*
+*.db*
+*.pem
+*.key
+*.log

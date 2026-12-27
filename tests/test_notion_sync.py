@@ -39,7 +39,7 @@ class NotionSyncTests(unittest.TestCase):
                 actions=[
                     ActionItem(
                         title="Email recruiter",
-                        project="Sample 6",
+                        project="Example Project",
                         confidence=0.9,
                     )
                 ],

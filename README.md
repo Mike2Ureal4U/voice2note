@@ -1,5 +1,15 @@
 # Voice2Note
 
+Voice2Note turns recordings, photos and documents into searchable notes on Windows. Review tasks and summaries in the browser and optionally export to an existing Obsidian vault.
+
+## Before starting
+
+- Use Python 3.13 and run `.\setup.ps1` from the checkout. Paths such as `C:\Projects\voice2note` in these guides are examples.
+- Copy `.env.example` to `.env` only on a new installation. Keep private credentials and project mappings outside Git. Set `VOICE2NOTE_INTAKE_DIR` to change the default Drive folder before launching the watcher.
+- For Obsidian, copy `obsidian_export.example.json` to `obsidian_export.json` and edit the path. Export can occur before review. For legacy Notion tools only, copy `notion.example.json` to `notion.local.json` and supply your own identifiers.
+- Keep the web app on loopback. It has no login. Use trusted links only. Gmail, synced folders and web captures may transmit data. Use a local Ollama endpoint for text analysis.
+- [MIT license](LICENSE) | [Security and privacy](SECURITY.md)
+
 [Operating procedure](SOP_Voice2Note_Database_Update_2026-07-09.md) | [Architecture and data flow](Voice2Note_Data_Flow_Diagram.md) | [Open the app](http://127.0.0.1:8765)
 
 Updated 27 December 2026. Use the procedure for daily operations and recovery.
@@ -488,7 +498,7 @@ Avoid manually editing rows while a recording is actively being processed.
 
 Configure `directory` in `obsidian_export.json` or set `VOICE2NOTE_OBSIDIAN_DIR`
 to an absolute folder inside an existing vault. The vault must have a
-`.obsidian` directory in the destination or an ancestor. Current local target:
+`.obsidian` directory in the destination or an ancestor. Example destination in an existing vault
 
 ```text
 C:\Example\Vault\Notes
@@ -549,8 +559,7 @@ The poll interval has a 15-second minimum. Gmail OAuth credentials belong in
 `gmail_credentials.json`; the generated refresh token is stored at
 `data\gmail\token.json`. Both locations are ignored by Git.
 
-The Google Drive intake path and local storage paths are defined in
-`config.py`.
+The Drive path defaults to the value in config.py unless VOICE2NOTE_INTAKE_DIR is set.
 
 ## Manual Processing
 

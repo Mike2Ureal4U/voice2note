@@ -10,13 +10,14 @@ from typing import Any
 
 from config import DATABASE_PATH, STATE_DIR, ensure_directories, load_env_file
 from integrations import _request_json
+from notion_settings import notion_id
 from notion_sync import sync_note_to_notion
 from storage import Voice2NoteStorage
 
 
-MEETINGS_NOTES_DATA_SOURCE_ID = "example-id"
-MEETINGS_NOTES_DATABASE_ID = "example-id"
-MEETINGS_NOTES_PARENT_PAGE_ID = "example-id"
+MEETINGS_NOTES_DATA_SOURCE_ID = notion_id("MEETINGS_NOTES_DATA_SOURCE_ID")
+MEETINGS_NOTES_DATABASE_ID = notion_id("MEETINGS_NOTES_DATABASE_ID")
+MEETINGS_NOTES_PARENT_PAGE_ID = notion_id("MEETINGS_NOTES_PARENT_PAGE_ID")
 
 
 def _text(value: str) -> list[dict[str, Any]]:
@@ -296,6 +297,9 @@ def main() -> int:
     args = parser.parse_args()
 
     load_env_file()
+    if not all((MEETINGS_NOTES_DATA_SOURCE_ID, MEETINGS_NOTES_DATABASE_ID,
+                MEETINGS_NOTES_PARENT_PAGE_ID)):
+        parser.error("Configure the meeting IDs in notion.local.json before migration.")
     database_backup, snapshot_path = snapshot_current_state()
     ids = apply_schema()
     result: dict[str, Any] = {

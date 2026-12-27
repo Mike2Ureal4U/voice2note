@@ -17,7 +17,7 @@ class ObsidianExportTests(unittest.TestCase):
         self.transcript = TranscriptBundle(source_id='../../unsafe:source', source_filename='Test voice.wav',
             raw_text='Original text', cleaned_text='Clean transcript', structured_text='# Note',
             enrichment=NoteEnrichment(summary='A useful summary', lessons_learned=['A lesson'],
-                actions=[ActionItem(title='Call tomorrow', project='Sample 6', confidence=0.9)]))
+                actions=[ActionItem(title='Call tomorrow', project='Example Project', confidence=0.9)]))
     def tearDown(self):
         self.temp.cleanup()
     def test_export_unreviewed_and_preserve_edits_and_moves(self):

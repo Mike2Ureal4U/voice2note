@@ -2,7 +2,7 @@
 
 | Owner | Original issue | Revised | Applies to |
 | --- | --- | --- | --- |
-| Maintainer | 9 July 2026 | 27 December 2026 | Windows intake, database updates, review and Obsidian export |
+| Repository maintainer | 9 July 2026 | 27 December 2026 | Windows intake, database updates, review and Obsidian export |
 
 [Stack diagram](Voice2Note_Data_Flow_Diagram.md) · [Setup and reference](README.md) · [Open Voice2Note](http://127.0.0.1:8765)
 
@@ -22,7 +22,7 @@ ollama list
 
 - For local summaries, set `VOICE2NOTE_LOCAL_AI_ENABLED=true` and `OLLAMA_MODEL=qwen2.5:3b` in `.env`. For photo descriptions use `OLLAMA_VISION_MODEL=gemma3:4b`, the default. Keep `OLLAMA_BASE_URL=http://127.0.0.1:11434` for local processing.
 - Install missing models with `ollama pull qwen2.5:3b` or `ollama pull gemma3:4b`. Windows OCR needs an installed OCR language and works independently of Ollama. The speech model is Faster Whisper `base` on CPU using `int8`.
-- Confirm the Obsidian folder in `obsidian_export.json` or its override `VOICE2NOTE_OBSIDIAN_DIR`. The configured folder is `C:\Example\Vault\Notes`. Its vault must contain a `.obsidian` directory.
+- Confirm the Obsidian folder in `obsidian_export.json` or its override `VOICE2NOTE_OBSIDIAN_DIR`. An example folder is `C:\Example\Vault\Notes`. Its vault must contain a `.obsidian` directory.
 - After an update, let active imports finish and restart the affected processes. Reload the browser. Keep `.env`, OAuth files, recordings and the database private.
 
 ## 2. Start only the processes you need

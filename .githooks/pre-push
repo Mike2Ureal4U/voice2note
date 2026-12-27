@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+if [ -x .venv/Scripts/python.exe ]; then
+  exec .venv/Scripts/python.exe tools/check_privacy.py --pre-push
+fi
+exec python tools/check_privacy.py --pre-push

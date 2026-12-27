@@ -3,28 +3,11 @@ import re
 
 from integrations import _is_legacy_database_id, _normalize_notion_id, _request_json
 
-# ---------------------------------------------------------------------------
-# 1. SETUP & MAPPING LOGIC
-# ---------------------------------------------------------------------------
+from notion_settings import notion_id, read_settings
 
-TASKS_PRIVATE_DATA_SOURCE_ID = "collection://example-id"
-PROJECTS_PRIVATE_DATA_SOURCE_ID = "collection://example-id"
-
-# Active Projects (Private) rows + alias map.
-# Relation properties need Notion page IDs. URLs are accepted here for convenience
-# and normalized before being added to the task payload.
-PROJECT_PAGE_LOOKUP = {
-    "Sample 1": "https://www.notion.so/example-id",
-    "Sample 2": "https://www.notion.so/example-id",
-    "Sample 3": "https://www.notion.so/example-id",
-    "Sample 4": "https://www.notion.so/example-id",  # Alias
-    "Sample 5": "https://www.notion.so/example-id",
-    "Sample 6": "https://www.notion.so/example-id",
-    "Sample 7": "https://www.notion.so/example-id",
-    "Sample 8": "https://www.notion.so/example-id",
-    "Sample 9": "https://www.notion.so/example-id",
-    "Sample 10": "https://www.notion.so/example-id",
-}
+TASKS_PRIVATE_DATA_SOURCE_ID = notion_id("TASKS_PRIVATE_DATA_SOURCE_ID")
+PROJECTS_PRIVATE_DATA_SOURCE_ID = notion_id("PROJECTS_PRIVATE_DATA_SOURCE_ID")
+PROJECT_PAGE_LOOKUP = read_settings().get("PROJECT_PAGE_LOOKUP", {})
 
 NORMALIZED_PROJECT_LOOKUP = {
     name.casefold(): page_ref
@@ -256,31 +239,3 @@ def process_voice_note(voice_note_page_id, raw_actions_text, tasks_database_id, 
 
     # Step 3: Optional success flag to mark the note as processed
     return True
-
-
-# ---------------------------------------------------------------------------
-# TEST DRIVE
-# ---------------------------------------------------------------------------
-if __name__ == "__main__":
-    # Simulating a messy block of text retrieved from Notion AI
-    sample_notion_ai_text = (
-        "[ ] (Sample 3) Set up OBS stream overlays\r\n"
-        "- [ ] (Sample 6) Follow up on recruiter email\n"
-        "- [ ] (Sample 10) Finish pathlib exercises\n"
-        "[ ] Buy milk and groceries\n"  # No project tag test
-        "[ ]\n"  # Empty task title test
-        "This line should be ignored entirely because it has no checkbox.\n"
-        "  [ ]   (Sample 9) Download brokerage forms"
-    )
-
-    tasks_private_database_id = TASKS_PRIVATE_DATA_SOURCE_ID
-    voice_note_page_id = "voice-note-inbox-page-id"
-
-    # Run it!
-    success = process_voice_note(
-        voice_note_page_id,
-        sample_notion_ai_text,
-        tasks_private_database_id,
-    )
-    if success:
-        print("Note processed successfully. Ready to mark note as processed in Notion!")

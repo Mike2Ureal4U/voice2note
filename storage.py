@@ -86,18 +86,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_note_id ON tasks(note_id);
 CREATE INDEX IF NOT EXISTS idx_lessons_note_id ON lessons(note_id);
 """
 
-DEFAULT_PROJECTS = {
-    "Sample 1": None,
-    "Sample 2": None,
-    "Sample 3": None,
-    "Sample 5": None,
-    "Sample 6": None,
-    "Sample 7": None,
-    "Sample 8": None,
-    "Sample 9": None,
-    "Sample 10": None,
-    "Miscellaneous": None,
-}
+DEFAULT_PROJECTS = {"Miscellaneous": None}
 
 MIGRATION_COLUMNS = {
     "lessons": {

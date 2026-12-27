@@ -15,7 +15,7 @@ class ParseEnrichmentResponseTests(unittest.TestCase):
               "actions": [
                 {
                   "title": "Email the recruiter",
-                  "project": " Sample 6 ",
+                  "project": " Example Project ",
                   "confidence": 1.4
                 },
                 {
@@ -33,7 +33,7 @@ class ParseEnrichmentResponseTests(unittest.TestCase):
         self.assertEqual(result.lessons_learned, ["Follow up promptly."])
         self.assertEqual(len(result.actions), 1)
         self.assertEqual(result.actions[0].title, "Email the recruiter")
-        self.assertEqual(result.actions[0].project, "Sample 6")
+        self.assertEqual(result.actions[0].project, "Example Project")
         self.assertEqual(result.actions[0].confidence, 1.0)
         self.assertEqual(result.provider, "ollama")
         self.assertEqual(result.model, "test-model")
@@ -51,7 +51,7 @@ class StructuredNoteTests(unittest.TestCase):
             actions=[
                 ActionItem(
                     title="Email the recruiter",
-                    project="Sample 6",
+                    project="Example Project",
                     confidence=0.95,
                 ),
                 ActionItem(
@@ -73,7 +73,7 @@ class StructuredNoteTests(unittest.TestCase):
 
         self.assertIn("## Summary\n\nA short summary.", note)
         self.assertIn("## Lessons Learned\n\n- A useful lesson.", note)
-        self.assertIn("[ ] (Sample 6) Email the recruiter", note)
+        self.assertIn("[ ] (Example Project) Email the recruiter", note)
         self.assertIn("[ ] Buy milk", note)
 
 

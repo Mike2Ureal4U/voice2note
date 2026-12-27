@@ -6,13 +6,31 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 ENV_FILE = BASE_DIR / ".env"
+
+
+def load_env_file() -> None:
+    if not ENV_FILE.exists():
+        return
+
+    for raw_line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        os.environ.setdefault(key, value)
+
+
+load_env_file()
+
 TOOLS_DIR = BASE_DIR / "tools"
 FFMPEG_DIR = TOOLS_DIR / "ffmpeg"
 FFMPEG_BIN_DIR = FFMPEG_DIR / "bin"
 MODELS_DIR = BASE_DIR / "models"
 WHISPER_MODELS_DIR = MODELS_DIR / "faster_whisper"
 INBOX_DIR = BASE_DIR / "inbox_audio"
-INTAKE_DIR = Path(r"G:\My Drive\Transcribeit")
+INTAKE_DIR = Path(os.getenv("VOICE2NOTE_INTAKE_DIR", "").strip() or r"G:\My Drive\Transcribeit")
 INTAKE_PROCESSED_DIR = INTAKE_DIR / "processed"
 INTAKE_FAILED_DIR = INTAKE_DIR / "failed"
 WORK_DIR = BASE_DIR / "work"
@@ -55,23 +73,6 @@ ALL_DIRECTORIES = [
 ]
 
 
-def load_env_file() -> None:
-    if not ENV_FILE.exists():
-        return
-
-    for raw_line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        os.environ.setdefault(key, value)
-
-
 def ensure_directories() -> None:
     for directory in ALL_DIRECTORIES:
         directory.mkdir(parents=True, exist_ok=True)
-
-
-load_env_file()
